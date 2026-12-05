@@ -1,0 +1,21 @@
+# Default text handling
+* text=auto
+
+# Source files use LF consistently
+*.c text eol=lf
+*.h text eol=lf
+*.cpp text eol=lf
+*.hpp text eol=lf
+*.cc text eol=lf
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+
+# Kafka binary test fixtures
+spec/testdata/** -text -diff
+
+# Large segment fixtures use Git LFS
+spec/testdata/segments/** filter=lfs diff=lfs merge=lfs -text

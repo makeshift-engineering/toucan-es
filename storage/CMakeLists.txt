@@ -28,14 +28,38 @@ if(KSTORE_ENABLE_ASAN AND KSTORE_ENABLE_TSAN)
     message(FATAL_ERROR "ASan and TSan cannot be enabled together")
 endif()
 
-add_library(kstore STATIC
+# Sanitizers.
+if(KSTORE_ENABLE_ASAN)
+    add_compile_options(
+        -fsanitize=address,undefined
+        -fno-omit-frame-pointer
+    )
+    add_link_options(
+        -fsanitize=address,undefined
+    )
+endif()
+
+if(KSTORE_ENABLE_TSAN)
+    add_compile_options(
+        -fsanitize=thread
+        -fno-omit-frame-pointer
+    )
+    add_link_options(
+        -fsanitize=thread
+    )
+endif()
+
+# Add source files for the library build
+set(KSTORE_SOURCES
     src/capi/kstore_capi.cpp
 )
+
+add_library(kstore STATIC ${KSTORE_SOURCES})
 
 target_include_directories(kstore
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:${CCMAKE_CURRENT_SOURCE_DIRMAKE_INSTALL_INCLUDEDIR}>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
@@ -69,26 +93,6 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     endif()
 endif()
 
-# Sanitizers.
-if(KSTORE_ENABLE_ASAN)
-    add_compile_options(
-        -fsanitize=address,undefined
-        -fno-omit-frame-pointer
-    )
-    add_link_options(
-        -fsanitize=address,undefined
-    )
-endif()
-
-if(KSTORE_ENABLE_TSAN)
-    add_compile_options(
-        -fsanitize=thread
-        -fno-omit-frame-pointer
-    )
-    add_link_options(
-        -fsanitize=thread
-    )
-endif()
 
 # Install library and public headers.
 message(STATUS "Install include directory: ${CMAKE_INSTALL_INCLUDEDIR}")
