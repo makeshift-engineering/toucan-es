@@ -52,7 +52,7 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_C_COMPILER": "clang",
         "CMAKE_CXX_COMPILER": "clang++",
-        "KSTORE_ENABLE_ASAN": "ON"
+        "TSTORE_ENABLE_ASAN": "ON"
       }
     },
     {
@@ -63,7 +63,7 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_C_COMPILER": "clang",
         "CMAKE_CXX_COMPILER": "clang++",
-        "KSTORE_ENABLE_TSAN": "ON"
+        "TSTORE_ENABLE_TSAN": "ON"
       }
     },
     {
@@ -74,7 +74,7 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_C_COMPILER": "clang",
         "CMAKE_CXX_COMPILER": "clang++",
-        "KSTORE_WARNINGS_AS_ERRORS": "OFF"
+        "TSTORE_WARNINGS_AS_ERRORS": "OFF"
       }
     },
     {

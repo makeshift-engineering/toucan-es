@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 4.5)
 
-project(kstore VERSION 0.1.0 LANGUAGES C CXX)
+project(tstore VERSION 0.1.0 LANGUAGES C CXX)
 
 include(CTest)
 include(GNUInstallDirs)
@@ -20,16 +20,16 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(KSTORE_WARNINGS_AS_ERRORS "Treat warnings as errors" ON)
-option(KSTORE_ENABLE_ASAN "Enable address sanitizer" OFF)
-option(KSTORE_ENABLE_TSAN "Enable thread sanitizer" OFF)
+option(TSTORE_WARNINGS_AS_ERRORS "Treat warnings as errors" ON)
+option(TSTORE_ENABLE_ASAN "Enable address sanitizer" OFF)
+option(TSTORE_ENABLE_TSAN "Enable thread sanitizer" OFF)
 
-if(KSTORE_ENABLE_ASAN AND KSTORE_ENABLE_TSAN)
+if(TSTORE_ENABLE_ASAN AND TSTORE_ENABLE_TSAN)
     message(FATAL_ERROR "ASan and TSan cannot be enabled together")
 endif()
 
 # Sanitizers.
-if(KSTORE_ENABLE_ASAN)
+if(TSTORE_ENABLE_ASAN)
     add_compile_options(
         -fsanitize=address,undefined
         -fno-omit-frame-pointer
@@ -39,7 +39,7 @@ if(KSTORE_ENABLE_ASAN)
     )
 endif()
 
-if(KSTORE_ENABLE_TSAN)
+if(TSTORE_ENABLE_TSAN)
     add_compile_options(
         -fsanitize=thread
         -fno-omit-frame-pointer
@@ -50,13 +50,13 @@ if(KSTORE_ENABLE_TSAN)
 endif()
 
 # Add source files for the library build
-set(KSTORE_SOURCES
-    src/capi/kstore_capi.cpp
+set(TSTORE_SOURCES
+    src/capi/tstore_capi.cpp
 )
 
-add_library(kstore STATIC ${KSTORE_SOURCES})
+add_library(tstore STATIC ${TSTORE_SOURCES})
 
-target_include_directories(kstore
+target_include_directories(tstore
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
@@ -64,9 +64,9 @@ target_include_directories(kstore
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-target_compile_features(kstore PUBLIC cxx_std_23)
+target_compile_features(tstore PUBLIC cxx_std_23)
 
-set_target_properties(kstore PROPERTIES
+set_target_properties(tstore PROPERTIES
     CXX_STANDARD 23
     CXX_STANDARD_REQUIRED YES
     CXX_EXTENSIONS NO
@@ -77,7 +77,7 @@ set_target_properties(kstore PROPERTIES
 
 # Strict GCC / Clang warnings.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(kstore PRIVATE
+    target_compile_options(tstore PRIVATE
         -Wall
         -Wextra
         -Wpedantic
@@ -88,8 +88,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         -Wnon-virtual-dtor
     )
 
-    if(KSTORE_WARNINGS_AS_ERRORS)
-        target_compile_options(kstore PRIVATE -Werror)
+    if(TSTORE_WARNINGS_AS_ERRORS)
+        target_compile_options(tstore PRIVATE -Werror)
     endif()
 endif()
 
@@ -98,7 +98,7 @@ endif()
 message(STATUS "Install include directory: ${CMAKE_INSTALL_INCLUDEDIR}")
 message(STATUS "Install library directory: ${CMAKE_INSTALL_LIBDIR}")
 
-install(TARGETS kstore
+install(TARGETS tstore
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
