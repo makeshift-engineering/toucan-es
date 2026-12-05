@@ -1,0 +1,126 @@
+
+# --------------------------------------------------
+# CMake build directories
+# --------------------------------------------------
+
+/build/
+/storage/build/
+cmake-build-*/
+**/CMakeFiles/
+**/CMakeCache.txt
+**/cmake_install.cmake
+**/compile_commands.json
+**/CTestTestfile.cmake
+
+# --------------------------------------------------
+# vcpkg downloaded/installed dependencies
+# --------------------------------------------------
+
+/vcpkg_installed/
+**/vcpkg_installed/
+
+# --------------------------------------------------
+# Compiler outputs
+# --------------------------------------------------
+
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.dylib
+*.exe
+*.pdb
+*.ilk
+*.exp
+
+# --------------------------------------------------
+# Test and profiling outputs
+# --------------------------------------------------
+
+/coverage/
+**/Testing/
+*.gcda
+*.gcno
+*.gcov
+*.profraw
+*.profdata
+
+# --------------------------------------------------
+# Local CMake configuration
+# --------------------------------------------------
+
+CMakeUserPresets.json
+**/CMakeUserPresets.json
+
+# --------------------------------------------------
+# IDE files
+# --------------------------------------------------
+
+.idea/
+
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+
+# --------------------------------------------------
+# OS-generated files
+# --------------------------------------------------
+
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --------------------------------------------------
+# Temporary files
+# --------------------------------------------------
+
+*.tmp
+*.swp
+*~
+```
+
+A few important things:
+
+- Do not ignore `CMakePresets.json`.
+- Do not ignore `vcpkg.json`.
+- Do not ignore `storage/include/`.
+- Do not ignore `spec/testdata/recordbatch/*.bin`.
+- Do not ignore the Kafka segment fixtures.
+- Do not ignore the root Makefile.
+
+The `.bin` files are actual golden test data, not build artifacts.
+
+---
+
+# 9. Add .gitattributes
+
+This is particularly important for a project with binary Kafka test fixtures.
+
+Create `.gitattributes` at the repository root:
+
+<CodeBlock language="gitattributes" editable>
+# Default text handling
+* text=auto
+
+# Source files use LF consistently
+*.c text eol=lf
+*.h text eol=lf
+*.cpp text eol=lf
+*.hpp text eol=lf
+*.cc text eol=lf
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+
+# Kafka binary test fixtures
+spec/testdata/** -text -diff
+
+# Large segment fixtures use Git LFS
+spec/testdata/segments/** filter=lfs diff=lfs merge=lfs -text
