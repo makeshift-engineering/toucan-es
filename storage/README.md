@@ -36,7 +36,7 @@ export VCPKG_ROOT=/path/to/vcpkg
 cmake --preset dev          # configure
 cmake --build --preset dev  # build
 ctest --preset dev          # run unit and golden tests
-cmake --install build/dev   # install headers and libtstore.a
+cmake --install build/dev   # install the header, libraries and tstore.pc
 ```
 
 Each preset builds into `build/<preset>/` and installs into
@@ -45,8 +45,16 @@ Each preset builds into `build/<preset>/` and installs into
 ```
 build/install/<preset>/
 ├── include/tstore/tstore.h
-└── lib/libtstore.a        (tstore.lib with MSVC)
+└── lib/
+    ├── libtstore.a
+    ├── libspdlog.a, libfmt.a, libsnappy.a, liblz4.a,
+    │   libzstd.a, libcrc32c.a, libz.a
+    └── pkgconfig/tstore.pc
 ```
+
+Debug builds install the debug variants of some dependencies (`libspdlogd.a`,
+`libfmtd.a`, `liblz4d.a`); `tstore.pc` always names the right ones. With MSVC
+the archives use the `.lib` extension instead.
 
 ## Presets
 
@@ -146,6 +154,60 @@ PowerShell for Visual Studio, because Ninja does not set up the MSVC
 environment itself. Run the commands above from one of those. To use
 `clang-cl` instead, add `-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl`.
 
+## Linking from Go
+
+The broker links `libtstore.a` through cgo and finds it with pkg-config. A
+static archive does not record its own dependencies, so the final link has to
+list every dependency archive and the C++ runtime explicitly, in the right
+order. The install step writes all of that into `tstore.pc`, which means the Go
+side only needs:
+
+```go
+// #cgo pkg-config: tstore
+// #include <tstore/tstore.h>
+import "C"
+```
+
+and `PKG_CONFIG_PATH` pointing at the install tree when building:
+
+```sh
+cmake --preset release && cmake --build --preset release
+cmake --install build/release
+
+PKG_CONFIG_PATH="$PWD/build/install/release/lib/pkgconfig" go build ...
+```
+
+A few things to know:
+
+- **Link against `release`.** Each preset has its own install tree so that a
+  sanitizer or coverage build never replaces the library the broker links. An
+  ASan-instrumented `libtstore.a` linked into a normal Go binary fails with
+  undefined `__asan_*` symbols.
+- **Only `tstore.h` is installed.** The dependency archives are installed so the
+  linker can find them, but their headers are not. Go code talks to the C ABI
+  and nothing else.
+- **The install tree can be moved.** `tstore.pc` locates everything relative to
+  itself, so copying `build/install/release` elsewhere (into a container image,
+  for example) keeps working. Paths containing spaces work too.
+- **pkg-config is required** on the machine running `go build`. On Linux and
+  macOS it comes from the system package manager; on Windows use the `pkgconf`
+  package from MSYS2 alongside the MinGW toolchain.
+
+### Adding a dependency
+
+1. Add the port to [`vcpkg.json`](vcpkg.json).
+2. Add a `find_package` call in `CMakeLists.txt`.
+3. Add its target to `TSTORE_DEPENDENCIES`. The list is in link order: put a
+   library before any library it uses (`spdlog::spdlog` before `fmt::fmt`).
+
+The target must be the one that owns the archive. Some vcpkg packages document
+an alias that only forwards to the real target, and those cannot be installed
+or written into `tstore.pc`. For example, use `LZ4::lz4_static` rather than
+`lz4::lz4`, and `zstd::libzstd_static` rather than `zstd::libzstd`. If a
+configure fails with "is not an executable or library", the target is such an
+alias; its real name is in the package's `*Targets.cmake` file under
+`build/<preset>/vcpkg_installed/<triplet>/share/<package>/`.
+
 ## Platform notes
 
 The project builds and links its dependencies statically, so the broker binary
@@ -179,18 +241,7 @@ compile time rather than at configure time.
 
 ## TODO
 
-- **pkg-config file.** The Go build is expected to link through
-  `pkg-config --libs tstore`, so the install step needs to generate a
-  `tstore.pc` that lists `libtstore.a` followed by every static dependency and
-  the C++ runtime (`-lstdc++ -lm -lpthread` on Linux, `-lc++` on macOS). Some
-  vcpkg targets are thin wrappers that cannot be installed directly:
-  `lz4::lz4` wraps `LZ4::lz4_static` and `zstd::libzstd` wraps
-  `zstd::libzstd_static`, so the `.pc` must refer to the static targets.
-- **Link the dependencies.** vcpkg installs every dependency in `vcpkg.json`,
-  but `CMakeLists.txt` does not `find_package` or link any of them yet. Add each
-  one alongside the first code that uses it.
 - **Reject sanitizers on MSVC** at configure time with a clear error.
-- **Install location.** Each preset installs into its own
-  `build/install/<preset>/`, so a sanitizer build never replaces the release
-  library. The Go side must point `PKG_CONFIG_PATH` at the preset it links
-  against, normally `storage/build/install/release/lib/pkgconfig`.
+- **Test `tstore.pc` on macOS and Windows (MinGW).** It is generated with the
+  right C++ runtime for each platform, but so far it has only been exercised
+  end to end on Linux.

@@ -69,7 +69,35 @@ target_include_directories(tstore
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-target_link_libraries(tstore PRIVATE tstore_warnings)
+find_package(Threads REQUIRED)
+find_package(spdlog CONFIG REQUIRED)
+find_package(fmt CONFIG REQUIRED)
+find_package(ZLIB REQUIRED)
+find_package(Snappy CONFIG REQUIRED)
+find_package(lz4 CONFIG REQUIRED)
+find_package(zstd CONFIG REQUIRED)
+find_package(Crc32c CONFIG REQUIRED)
+
+# Static dependencies in link order: a library must come before the ones it
+# uses. Must be real archives, not alias targets (lz4::lz4 and
+# zstd::libzstd only forward to the _static targets), because tstore.pc
+# below lists their files.
+set(TSTORE_DEPENDENCIES
+  spdlog::spdlog
+  fmt::fmt
+  Snappy::snappy
+  LZ4::lz4_static
+  zstd::libzstd_static
+  Crc32c::crc32c
+  ZLIB::ZLIB
+)
+
+target_link_libraries(tstore
+  PRIVATE
+    tstore_warnings
+    ${TSTORE_DEPENDENCIES}
+    Threads::Threads
+)
 
 if(BUILD_TESTING)
   add_subdirectory(tests)
@@ -77,3 +105,39 @@ endif()
 
 install(TARGETS tstore ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+
+# tstore.pc lets cgo link with `#cgo pkg-config: tstore`. The dependency
+# archives are installed next to libtstore.a so the install tree is
+# self-contained, and ${pcfiledir} keeps it relocatable.
+set(_pc_libs "-L\${libdir} -ltstore")
+foreach(dep IN LISTS TSTORE_DEPENDENCIES)
+  install(FILES "$<TARGET_LINKER_FILE:${dep}>" DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+  string(APPEND _pc_libs " \${libdir}/$<TARGET_LINKER_FILE_NAME:${dep}>")
+endforeach()
+
+if(APPLE)
+  string(APPEND _pc_libs " -lc++")
+elseif(NOT MSVC)
+  string(APPEND _pc_libs " -lstdc++ -lm")
+endif()
+if(CMAKE_THREAD_LIBS_INIT)
+  string(APPEND _pc_libs " ${CMAKE_THREAD_LIBS_INIT}")
+endif()
+
+file(GENERATE
+  OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/tstore-$<CONFIG>.pc"
+  CONTENT "prefix=\${pcfiledir}/../..
+libdir=\${prefix}/${CMAKE_INSTALL_LIBDIR}
+includedir=\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}
+
+Name: tstore
+Description: Toucan ES storage engine (static library with a C ABI)
+Version: ${PROJECT_VERSION}
+Cflags: -I\${includedir}
+Libs: ${_pc_libs}
+")
+
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/tstore-$<CONFIG>.pc"
+  DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
+  RENAME tstore.pc
+)
