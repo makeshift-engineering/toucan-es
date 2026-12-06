@@ -29,6 +29,12 @@
 #define TSTORE_NOEXCEPT
 #endif
 
+/*
+ * Version of this C interface, independent of the library's release version
+ * (PROJECT_VERSION in CMakeLists.txt). Bump the minor version for additive
+ * changes and the major version for breaking ones. Go refuses to start on a
+ * different major or an older minor.
+ */
 #define TSTORE_ABI_VERSION_MAJOR 0u
 #define TSTORE_ABI_VERSION_MINOR 9u
 #define TSTORE_ABI_VERSION ((TSTORE_ABI_VERSION_MAJOR << 16) | TSTORE_ABI_VERSION_MINOR)

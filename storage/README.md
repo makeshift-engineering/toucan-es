@@ -222,13 +222,21 @@ needs no shared libraries beyond the C++ runtime.
 
 - **Linux and macOS**: vcpkg's default triplets (`x64-linux`, `arm64-linux`,
   `arm64-osx`, `x64-osx`) are already static. Nothing to configure.
-- **Windows**: vcpkg defaults to a dynamic triplet, so `CMakeLists.txt` selects
-  `x64-windows-static` when no triplet is given, and builds against the static
-  MSVC runtime to match. Only x64 is picked automatically; on ARM64, pass
-  `-DVCPKG_TARGET_TRIPLET=arm64-windows-static`.
+- **Windows**: vcpkg defaults to a dynamic triplet, so when none is given
+  `CMakeLists.txt` selects the static one for the target architecture
+  (`x64-windows-static`, `arm64-windows-static` or `x86-windows-static`),
+  taken from the Visual Studio developer prompt or the host CPU. The MSVC
+  runtime follows the triplet: `/MT` for `*-static`, `/MD` for anything else.
 - **Windows with cgo**: Go's cgo needs a MinGW toolchain and cannot link MSVC
-  libraries. To build a `libtstore.a` the broker can link, configure with
-  `-DVCPKG_TARGET_TRIPLET=x64-mingw-static` and MinGW's `gcc`/`g++`.
+  libraries. To build a `libtstore.a` the broker can link, use MinGW's
+  `gcc`/`g++` with the `x64-mingw-static` triplet, either by passing
+  `-DVCPKG_TARGET_TRIPLET=x64-mingw-static` or by setting
+  `VCPKG_DEFAULT_TRIPLET=x64-mingw-static` in the environment. Configuring
+  MinGW against an MSVC triplet (or the reverse) stops with an error.
+- **Choosing a triplet** explicitly works the same on every platform: an
+  explicit `-DVCPKG_TARGET_TRIPLET` wins, then the `VCPKG_DEFAULT_TRIPLET`
+  environment variable, then the defaults above. The triplet is fixed when a
+  build directory is first configured, so change it with `--fresh`.
 - **C++23 library support** is still incomplete in Apple Clang and MSVC. If a
   build fails on those platforms but passes with GCC or LLVM Clang, check the
   compiler's C++23 status before anything else.
@@ -246,9 +254,19 @@ The sanitizer options pass GCC/Clang flags and are not supported with MSVC.
 There is no explicit check for this yet, so enabling them with MSVC fails at
 compile time rather than at configure time.
 
+Only tstore itself is instrumented; the vcpkg dependencies are prebuilt
+without sanitizer flags. ASan and UBSan cope with that, but ThreadSanitizer
+cannot see synchronization done inside uninstrumented code (spdlog's async
+logger, for example) and may report false data races in tstore code that relies
+on it. Treat TSan reports involving dependency code with suspicion until the
+dependencies are built with a sanitizer triplet (see TODO).
+
 ## TODO
 
 - **Reject sanitizers on MSVC** at configure time with a clear error.
-- **Test `tstore.pc` on macOS and Windows (MinGW).** It is generated with the
-  right C++ runtime for each platform, but so far it has only been exercised
-  end to end on Linux.
+- **Test `tstore.pc` on macOS and Windows (MinGW).** It takes the C++ runtime
+  from the compiler CMake detected, but so far it has only been exercised end
+  to end on Linux.
+- **Sanitizer triplets.** Once tstore uses threads and spdlog, add vcpkg overlay
+  triplets that build the dependencies with `-fsanitize=thread` (and
+  `address`) and point the `tsan`/`asan` presets at them.

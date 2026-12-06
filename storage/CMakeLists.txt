@@ -1,8 +1,29 @@
 cmake_minimum_required(VERSION 4.5)
 
-# vcpkg defaults to a dynamic triplet on Windows; only static triplets are supported.
-if(CMAKE_HOST_WIN32 AND NOT DEFINED VCPKG_TARGET_TRIPLET)
-  set(VCPKG_TARGET_TRIPLET "x64-windows-static" CACHE STRING "vcpkg target triplet")
+# vcpkg picks a dynamic triplet by default on Windows, but tstore needs static
+# libraries. An explicit -DVCPKG_TARGET_TRIPLET or the VCPKG_DEFAULT_TRIPLET
+# environment variable (e.g. x64-mingw-static for MinGW) always wins.
+if(NOT DEFINED VCPKG_TARGET_TRIPLET)
+  if(DEFINED ENV{VCPKG_DEFAULT_TRIPLET})
+    set(VCPKG_TARGET_TRIPLET "$ENV{VCPKG_DEFAULT_TRIPLET}" CACHE STRING "vcpkg target triplet")
+  elseif(CMAKE_HOST_WIN32)
+    # Target of the Visual Studio developer prompt, else the native host CPU.
+    set(_arch "$ENV{VSCMD_ARG_TGT_ARCH}")
+    if(NOT _arch)
+      set(_arch "$ENV{PROCESSOR_ARCHITEW6432}")
+    endif()
+    if(NOT _arch)
+      set(_arch "$ENV{PROCESSOR_ARCHITECTURE}")
+    endif()
+    string(TOLOWER "${_arch}" _arch)
+    if(_arch STREQUAL "arm64")
+      set(VCPKG_TARGET_TRIPLET "arm64-windows-static" CACHE STRING "vcpkg target triplet")
+    elseif(_arch STREQUAL "x86")
+      set(VCPKG_TARGET_TRIPLET "x86-windows-static" CACHE STRING "vcpkg target triplet")
+    else()
+      set(VCPKG_TARGET_TRIPLET "x64-windows-static" CACHE STRING "vcpkg target triplet")
+    endif()
+  endif()
 endif()
 
 project(tstore VERSION 0.1.0 LANGUAGES C CXX)
@@ -32,8 +53,22 @@ set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
-# Static vcpkg triplets on MSVC use the static runtime.
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+# Match the MSVC runtime the vcpkg triplet was built with: *-static triplets
+# use the static CRT (/MT); everything else, including *-static-md, uses /MD.
+if(VCPKG_TARGET_TRIPLET MATCHES "-static$")
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+# MinGW and MSVC libraries cannot be mixed; catch a mismatched triplet here
+# instead of with unresolved symbols at link time.
+if(WIN32 AND VCPKG_TARGET_TRIPLET)
+  if(MINGW AND NOT VCPKG_TARGET_TRIPLET MATCHES "mingw")
+    message(FATAL_ERROR "MinGW compiler with vcpkg triplet '${VCPKG_TARGET_TRIPLET}'. "
+      "Configure with -DVCPKG_TARGET_TRIPLET=x64-mingw-static (in a fresh build directory).")
+  elseif(MSVC AND VCPKG_TARGET_TRIPLET MATCHES "mingw")
+    message(FATAL_ERROR "MSVC compiler with MinGW vcpkg triplet '${VCPKG_TARGET_TRIPLET}'.")
+  endif()
+endif()
 
 if(TSTORE_ENABLE_ASAN)
   add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
@@ -115,32 +150,40 @@ foreach(dep IN LISTS TSTORE_DEPENDENCIES)
   string(APPEND _pc_libs " \${libdir}/$<TARGET_LINKER_FILE_NAME:${dep}>")
 endforeach()
 
-if(APPLE)
-  string(APPEND _pc_libs " -lc++")
-elseif(NOT MSVC)
-  string(APPEND _pc_libs " -lstdc++ -lm")
-endif()
+# The C++ runtime the compiler links (libstdc++ or libc++, plus libm),
+# taken from CMake's compiler detection rather than guessed from the platform.
+# cgo links with a C driver, which does not add these on its own.
+foreach(_lib IN LISTS CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+  if(_lib MATCHES "^(stdc\\+\\+|c\\+\\+|c\\+\\+abi|m)$" AND NOT _lib IN_LIST _pc_runtime)
+    list(APPEND _pc_runtime "${_lib}")
+    string(APPEND _pc_libs " -l${_lib}")
+  endif()
+endforeach()
 if(CMAKE_THREAD_LIBS_INIT)
   string(APPEND _pc_libs " ${CMAKE_THREAD_LIBS_INIT}")
 endif()
 
-# Find the prefix relative to the installed .pc file: one ".." per directory
-# in the pkgconfig path (lib/pkgconfig -> ../..). An absolute LIBDIR cannot
-# be relocated, so fall back to the configured prefix.
+# Find the prefix relative to the installed .pc file (lib/pkgconfig -> ../..,
+# lib/x86_64-linux-gnu/pkgconfig -> ../../..). An absolute LIBDIR cannot be
+# relocated, so fall back to the configured prefix.
 set(_pc_dir "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 if(IS_ABSOLUTE "${_pc_dir}")
   set(_pc_prefix "${CMAKE_INSTALL_PREFIX}")
 else()
-  string(REGEX REPLACE "[^/]+" ".." _pc_up "${_pc_dir}")
+  set(_root "/")
+  cmake_path(NORMAL_PATH _pc_dir)
+  cmake_path(RELATIVE_PATH _root BASE_DIRECTORY "/${_pc_dir}" OUTPUT_VARIABLE _pc_up)
   set(_pc_prefix "\${pcfiledir}/${_pc_up}")
 endif()
 
 # Absolute install directories are used as-is; relative ones hang off ${prefix}.
 foreach(_dir IN ITEMS LIBDIR INCLUDEDIR)
-  if(IS_ABSOLUTE "${CMAKE_INSTALL_${_dir}}")
-    set(_pc_${_dir} "${CMAKE_INSTALL_${_dir}}")
+  set(_path "${CMAKE_INSTALL_${_dir}}")
+  cmake_path(NORMAL_PATH _path)
+  if(IS_ABSOLUTE "${_path}")
+    set(_pc_${_dir} "${_path}")
   else()
-    set(_pc_${_dir} "\${prefix}/${CMAKE_INSTALL_${_dir}}")
+    set(_pc_${_dir} "\${prefix}/${_path}")
   endif()
 endforeach()
 
