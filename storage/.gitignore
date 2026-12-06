@@ -4,7 +4,6 @@
 # --------------------------------------------------
 
 /build/
-/storage/build/
 cmake-build-*/
 **/CMakeFiles/
 **/CMakeCache.txt

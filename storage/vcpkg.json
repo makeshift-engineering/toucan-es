@@ -1,6 +1,6 @@
 {
   "name": "tstore",
-  "version-string": "0.1.0",
+  "version": "0.1.0",
   "builtin-baseline": "486a3d0c50d99d9a58d1bbe479a846f62d831c6f",
   "dependencies": [
     "zlib",
@@ -8,8 +8,8 @@
     "lz4",
     "zstd",
     "crc32c",
-    "spdlog",
     "fmt",
+    "spdlog",
     "gtest",
     "benchmark"
   ]

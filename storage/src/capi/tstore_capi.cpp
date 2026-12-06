@@ -1,5 +1,9 @@
-namespace tstore {
+#include "tstore/tstore.h"
 
-void phase0_build_smoke() {}
+extern "C" {
 
-}  // namespace tstore
+TSTORE_API uint32_t tstore_abi_version(void) TSTORE_NOEXCEPT {
+  return TSTORE_ABI_VERSION;
+}
+
+}  // extern "C"
