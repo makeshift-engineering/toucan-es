@@ -26,6 +26,29 @@ if(NOT DEFINED VCPKG_TARGET_TRIPLET)
   endif()
 endif()
 
+# Reject a dynamic triplet before vcpkg builds anything. Linkage is read from
+# the triplet file because names don't say it (x64-linux is static,
+# x64-windows is dynamic). Overlay triplets are searched first, like vcpkg does.
+if(VCPKG_TARGET_TRIPLET AND CMAKE_TOOLCHAIN_FILE MATCHES "scripts/buildsystems/vcpkg.cmake$")
+  cmake_path(GET CMAKE_TOOLCHAIN_FILE PARENT_PATH _vcpkg_root)
+  cmake_path(GET _vcpkg_root PARENT_PATH _vcpkg_root)
+  cmake_path(GET _vcpkg_root PARENT_PATH _vcpkg_root)
+  foreach(_dir IN LISTS VCPKG_OVERLAY_TRIPLETS ITEMS "${_vcpkg_root}/triplets"
+                                                   "${_vcpkg_root}/triplets/community")
+    if(EXISTS "${_dir}/${VCPKG_TARGET_TRIPLET}.cmake")
+      file(STRINGS "${_dir}/${VCPKG_TARGET_TRIPLET}.cmake" _dynamic
+        REGEX "^set\\(VCPKG_LIBRARY_LINKAGE[ \t]+dynamic\\)")
+      if(_dynamic)
+        message(FATAL_ERROR "tstore requires a static vcpkg triplet, but "
+          "'${VCPKG_TARGET_TRIPLET}' builds dynamic libraries "
+          "(${_dir}/${VCPKG_TARGET_TRIPLET}.cmake). Use a static triplet such as "
+          "x64-linux, arm64-osx, x64-windows-static or x64-mingw-static.")
+      endif()
+      break()
+    endif()
+  endforeach()
+endif()
+
 project(tstore VERSION 0.1.0 LANGUAGES C CXX)
 
 include(CTest)
@@ -127,6 +150,15 @@ set(TSTORE_DEPENDENCIES
   ZLIB::ZLIB
 )
 
+# Backstop for triplets the early check could not read: the _static targets
+# only exist when the dependencies were built as static libraries.
+foreach(dep IN LISTS TSTORE_DEPENDENCIES)
+  if(NOT TARGET ${dep})
+    message(FATAL_ERROR "vcpkg triplet '${VCPKG_TARGET_TRIPLET}' does not provide ${dep}. "
+      "tstore requires a static vcpkg triplet.")
+  endif()
+endforeach()
+
 target_link_libraries(tstore
   PRIVATE
     tstore_warnings
@@ -177,6 +209,7 @@ else()
 endif()
 
 # Absolute install directories are used as-is; relative ones hang off ${prefix}.
+# The install tree is only relocatable when both LIBDIR and INCLUDEDIR are relative.
 foreach(_dir IN ITEMS LIBDIR INCLUDEDIR)
   set(_path "${CMAKE_INSTALL_${_dir}}")
   cmake_path(NORMAL_PATH _path)

@@ -188,9 +188,11 @@ A few things to know:
   and nothing else.
 - **The install tree can be moved.** `tstore.pc` locates everything relative to
   itself, so copying `build/install/release` elsewhere (into a container image,
-  for example) keeps working. This also holds when `CMAKE_INSTALL_LIBDIR` is
-  nested (such as `lib/tstore`); if it is an absolute path, the `.pc` uses that
-  path directly and the tree is no longer relocatable.
+  for example) keeps working. Relocation requires both `CMAKE_INSTALL_LIBDIR`
+  and `CMAKE_INSTALL_INCLUDEDIR` to be relative paths, as they are by default;
+  nested ones such as `lib/x86_64-linux-gnu` are fine. If either is absolute,
+  `tstore.pc` refers to that absolute location, which must then exist wherever
+  the tree is used.
 - **pkg-config is required** on the machine running `go build`. Use
   [pkgconf](https://github.com/pkgconf/pkgconf), which is what current Linux
   distributions, Homebrew and MSYS2 ship as `pkg-config`. On Windows, install it
