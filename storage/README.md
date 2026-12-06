@@ -1,0 +1,274 @@
+# tstore
+
+`tstore` is the storage engine for Toucan ES. It is a C++23 static library that
+owns everything written to disk: the record batch codec, log segments and their
+indexes, crash recovery, retention and compaction.
+
+The broker is written in Go and links `libtstore` in-process through cgo. The
+only boundary between the two is the plain C11 header
+[`include/tstore/tstore.h`](include/tstore/tstore.h); no C++ types cross it.
+
+## Requirements
+
+| Tool           | Version                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------- |
+| CMake          | 4.5 or newer                                                                                |
+| Ninja          | any recent release                                                                          |
+| C/C++ compiler | GCC or Clang with C++23 support; MSVC on Windows                                            |
+| vcpkg          | a checkout of [vcpkg](https://github.com/microsoft/vcpkg), with `VCPKG_ROOT` pointing at it |
+
+Third-party libraries (zlib, snappy, lz4, zstd, crc32c, fmt, spdlog,
+GoogleTest, Google Benchmark) are declared in [`vcpkg.json`](vcpkg.json). vcpkg
+downloads and builds them during the first configure, so that step takes a
+while. Later configures reuse vcpkg's binary cache.
+
+The sanitizer and fuzzing presets need Clang, and `fuzz` needs a Clang build
+that includes libFuzzer. Apple Clang does not, so on macOS install LLVM from
+Homebrew instead.
+
+## Building
+
+All commands are run from this directory (`storage/`).
+
+```sh
+export VCPKG_ROOT=/path/to/vcpkg
+
+cmake --preset dev          # configure
+cmake --build --preset dev  # build
+ctest --preset dev          # run unit and golden tests
+cmake --install build/dev   # install the header, libraries and tstore.pc
+```
+
+Each preset builds into `build/<preset>/` and installs into
+`build/install/<preset>/`:
+
+```
+build/install/<preset>/
+├── include/tstore/tstore.h
+└── lib/
+    ├── libtstore.a
+    ├── libspdlog.a, libfmt.a, libsnappy.a, liblz4.a,
+    │   libzstd.a, libcrc32c.a, libz.a
+    └── pkgconfig/tstore.pc
+```
+
+Debug builds install the debug variants of some dependencies (`libspdlogd.a`,
+`libfmtd.a`, `liblz4d.a`); `tstore.pc` always names the right ones. With MSVC
+the archives use the `.lib` extension instead.
+
+## Presets
+
+| Preset     | Build type     | Compiler | Platforms    | Purpose                                        |
+| ---------- | -------------- | -------- | ------------ | ---------------------------------------------- |
+| `dev`      | Debug          | default  | all          | Day-to-day development and unit tests          |
+| `release`  | RelWithDebInfo | default  | all          | The library linked into the broker, benchmarks |
+| `asan`     | Debug          | Clang    | Linux, macOS | AddressSanitizer + UndefinedBehaviorSanitizer  |
+| `tsan`     | Debug          | Clang    | Linux, macOS | ThreadSanitizer for concurrency tests          |
+| `fuzz`     | Debug          | Clang    | Linux, macOS | libFuzzer instrumentation (no tests run)       |
+| `coverage` | Debug          | GCC      | Linux        | gcov coverage data                             |
+
+"default" means whatever compiler CMake finds first on the system (usually
+GCC on Linux, Apple Clang on macOS, MSVC on Windows). The next section explains
+how to pick a different one.
+
+Warnings are treated as errors in every preset except `fuzz`. To turn this off
+for a local build, pass `-DTSTORE_WARNINGS_AS_ERRORS=OFF` at configure time.
+
+## Choosing a compiler
+
+CMake picks the compiler once, the first time a build directory is configured,
+and caches the choice. To switch compilers, either reconfigure with `--fresh`
+or use a separate build directory.
+
+### Environment variables
+
+Set `CC` and `CXX` for the configure step:
+
+```sh
+CC=clang CXX=clang++ cmake --preset dev --fresh
+cmake --build --preset dev
+```
+
+```sh
+CC=gcc-14 CXX=g++-14 cmake --preset dev --fresh
+```
+
+`--fresh` throws away the cached compiler from the previous configure.
+Without it, CMake keeps using the old one and ignores `CC`/`CXX`.
+
+### Command-line overrides
+
+Set the compiler with `-D`. Add `-B` to give the build its own directory, so it
+sits next to the default one instead of replacing it:
+
+```sh
+cmake --preset release -B build/release-clang \
+      -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+cmake --build build/release-clang
+ctest --test-dir build/release-clang -L "unit|golden"
+```
+
+Build and test presets point at the preset's own directory, so for a
+directory chosen with `-B`, call `cmake --build` and `ctest` on that path
+directly, as above.
+
+### Personal presets
+
+If you switch compilers often, define your own presets in
+`CMakeUserPresets.json` in this directory. The file is gitignored, and its
+presets can inherit from the ones in `CMakePresets.json`:
+
+```json
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "dev-clang",
+      "inherits": "dev",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++"
+      }
+    }
+  ],
+  "buildPresets": [{ "name": "dev-clang", "configurePreset": "dev-clang" }],
+  "testPresets": [
+    { "name": "dev-clang", "inherits": "base", "configurePreset": "dev-clang" }
+  ]
+}
+```
+
+```sh
+cmake --preset dev-clang
+cmake --build --preset dev-clang
+ctest --preset dev-clang
+```
+
+Personal presets also show up in IDEs that read CMake presets (VS Code CMake
+Tools, CLion, Visual Studio).
+
+### Windows
+
+The MSVC compiler is only found from a Developer Command Prompt or Developer
+PowerShell for Visual Studio, because Ninja does not set up the MSVC
+environment itself. Run the commands above from one of those. To use
+`clang-cl` instead, add `-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl`.
+
+## Linking from Go
+
+The broker links `libtstore.a` through cgo and finds it with pkg-config. A
+static archive does not record its own dependencies, so the final link has to
+list every dependency archive and the C++ runtime explicitly, in the right
+order. The install step writes all of that into `tstore.pc`, which means the Go
+side only needs:
+
+```go
+// #cgo pkg-config: tstore
+// #include <tstore/tstore.h>
+import "C"
+```
+
+and `PKG_CONFIG_PATH` pointing at the install tree when building:
+
+```sh
+cmake --preset release && cmake --build --preset release
+cmake --install build/release
+
+PKG_CONFIG_PATH="$PWD/build/install/release/lib/pkgconfig" go build ...
+```
+
+A few things to know:
+
+- **Link against `release`.** Each preset has its own install tree so that a
+  sanitizer or coverage build never replaces the library the broker links. An
+  ASan-instrumented `libtstore.a` linked into a normal Go binary fails with
+  undefined `__asan_*` symbols.
+- **Only `tstore.h` is installed.** The dependency archives are installed so the
+  linker can find them, but their headers are not. Go code talks to the C ABI
+  and nothing else.
+- **The install tree can be moved.** `tstore.pc` locates everything relative to
+  itself, so copying `build/install/release` elsewhere (into a container image,
+  for example) keeps working. Relocation requires both `CMAKE_INSTALL_LIBDIR`
+  and `CMAKE_INSTALL_INCLUDEDIR` to be relative paths, as they are by default;
+  nested ones such as `lib/x86_64-linux-gnu` are fine. If either is absolute,
+  `tstore.pc` refers to that absolute location, which must then exist wherever
+  the tree is used.
+- **pkg-config is required** on the machine running `go build`. Use
+  [pkgconf](https://github.com/pkgconf/pkgconf), which is what current Linux
+  distributions, Homebrew and MSYS2 ship as `pkg-config`. On Windows, install it
+  from MSYS2 alongside the MinGW toolchain.
+- **Paths containing spaces** work with pkgconf, which escapes the install
+  location when it expands `tstore.pc`. The older freedesktop `pkg-config`
+  (0.29.x) has not been tested and may split such paths into separate
+  arguments; if you are stuck with it, install to a path without spaces.
+
+### Adding a dependency
+
+1. Add the port to [`vcpkg.json`](vcpkg.json).
+2. Add a `find_package` call in `CMakeLists.txt`.
+3. Add its target to `TSTORE_DEPENDENCIES`. The list is in link order: put a
+   library before any library it uses (`spdlog::spdlog` before `fmt::fmt`).
+
+The target must be the one that owns the archive. Some vcpkg packages document
+an alias that only forwards to the real target, and those cannot be installed
+or written into `tstore.pc`. For example, use `LZ4::lz4_static` rather than
+`lz4::lz4`, and `zstd::libzstd_static` rather than `zstd::libzstd`. If a
+configure fails with "is not an executable or library", the target is such an
+alias; its real name is in the package's `*Targets.cmake` file under
+`build/<preset>/vcpkg_installed/<triplet>/share/<package>/`.
+
+## Platform notes
+
+The project builds and links its dependencies statically, so the broker binary
+needs no shared libraries beyond the C++ runtime.
+
+- **Linux and macOS**: vcpkg's default triplets (`x64-linux`, `arm64-linux`,
+  `arm64-osx`, `x64-osx`) are already static. Nothing to configure.
+- **Windows**: vcpkg defaults to a dynamic triplet, so when none is given
+  `CMakeLists.txt` selects the static one for the target architecture
+  (`x64-windows-static`, `arm64-windows-static` or `x86-windows-static`),
+  taken from the Visual Studio developer prompt or the host CPU. The MSVC
+  runtime follows the triplet: `/MT` for `*-static`, `/MD` for anything else.
+- **Windows with cgo**: Go's cgo needs a MinGW toolchain and cannot link MSVC
+  libraries. To build a `libtstore.a` the broker can link, use MinGW's
+  `gcc`/`g++` with the `x64-mingw-static` triplet, either by passing
+  `-DVCPKG_TARGET_TRIPLET=x64-mingw-static` or by setting
+  `VCPKG_DEFAULT_TRIPLET=x64-mingw-static` in the environment. Configuring
+  MinGW against an MSVC triplet (or the reverse) stops with an error.
+- **Choosing a triplet** explicitly works the same on every platform: an
+  explicit `-DVCPKG_TARGET_TRIPLET` wins, then the `VCPKG_DEFAULT_TRIPLET`
+  environment variable, then the defaults above. The triplet is fixed when a
+  build directory is first configured, so change it with `--fresh`.
+- **C++23 library support** is still incomplete in Apple Clang and MSVC. If a
+  build fails on those platforms but passes with GCC or LLVM Clang, check the
+  compiler's C++23 status before anything else.
+
+## Build options
+
+| Option                      | Default | Description                                    |
+| --------------------------- | ------- | ---------------------------------------------- |
+| `TSTORE_WARNINGS_AS_ERRORS` | `ON`    | Fail the build on compiler warnings            |
+| `TSTORE_ENABLE_ASAN`        | `OFF`   | AddressSanitizer + UndefinedBehaviorSanitizer  |
+| `TSTORE_ENABLE_TSAN`        | `OFF`   | ThreadSanitizer (cannot be combined with ASan) |
+| `BUILD_TESTING`             | `ON`    | Build the test suite                           |
+
+The sanitizer options pass GCC/Clang flags and are not supported with MSVC.
+There is no explicit check for this yet, so enabling them with MSVC fails at
+compile time rather than at configure time.
+
+Only tstore itself is instrumented; the vcpkg dependencies are prebuilt
+without sanitizer flags. ASan and UBSan cope with that, but ThreadSanitizer
+cannot see synchronization done inside uninstrumented code (spdlog's async
+logger, for example) and may report false data races in tstore code that relies
+on it. Treat TSan reports involving dependency code with suspicion until the
+dependencies are built with a sanitizer triplet (see TODO).
+
+## TODO
+
+- **Reject sanitizers on MSVC** at configure time with a clear error.
+- **Test `tstore.pc` on macOS and Windows (MinGW).** It takes the C++ runtime
+  from the compiler CMake detected, but so far it has only been exercised end
+  to end on Linux.
+- **Sanitizer triplets.** Once tstore uses threads and spdlog, add vcpkg overlay
+  triplets that build the dependencies with `-fsanitize=thread` (and
+  `address`) and point the `tsan`/`asan` presets at them.
