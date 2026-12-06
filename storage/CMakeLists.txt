@@ -124,11 +124,31 @@ if(CMAKE_THREAD_LIBS_INIT)
   string(APPEND _pc_libs " ${CMAKE_THREAD_LIBS_INIT}")
 endif()
 
+# Find the prefix relative to the installed .pc file: one ".." per directory
+# in the pkgconfig path (lib/pkgconfig -> ../..). An absolute LIBDIR cannot
+# be relocated, so fall back to the configured prefix.
+set(_pc_dir "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+if(IS_ABSOLUTE "${_pc_dir}")
+  set(_pc_prefix "${CMAKE_INSTALL_PREFIX}")
+else()
+  string(REGEX REPLACE "[^/]+" ".." _pc_up "${_pc_dir}")
+  set(_pc_prefix "\${pcfiledir}/${_pc_up}")
+endif()
+
+# Absolute install directories are used as-is; relative ones hang off ${prefix}.
+foreach(_dir IN ITEMS LIBDIR INCLUDEDIR)
+  if(IS_ABSOLUTE "${CMAKE_INSTALL_${_dir}}")
+    set(_pc_${_dir} "${CMAKE_INSTALL_${_dir}}")
+  else()
+    set(_pc_${_dir} "\${prefix}/${CMAKE_INSTALL_${_dir}}")
+  endif()
+endforeach()
+
 file(GENERATE
   OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/tstore-$<CONFIG>.pc"
-  CONTENT "prefix=\${pcfiledir}/../..
-libdir=\${prefix}/${CMAKE_INSTALL_LIBDIR}
-includedir=\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}
+  CONTENT "prefix=${_pc_prefix}
+libdir=${_pc_LIBDIR}
+includedir=${_pc_INCLUDEDIR}
 
 Name: tstore
 Description: Toucan ES storage engine (static library with a C ABI)
@@ -138,6 +158,6 @@ Libs: ${_pc_libs}
 ")
 
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/tstore-$<CONFIG>.pc"
-  DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
+  DESTINATION "${_pc_dir}"
   RENAME tstore.pc
 )

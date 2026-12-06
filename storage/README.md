@@ -188,10 +188,17 @@ A few things to know:
   and nothing else.
 - **The install tree can be moved.** `tstore.pc` locates everything relative to
   itself, so copying `build/install/release` elsewhere (into a container image,
-  for example) keeps working. Paths containing spaces work too.
-- **pkg-config is required** on the machine running `go build`. On Linux and
-  macOS it comes from the system package manager; on Windows use the `pkgconf`
-  package from MSYS2 alongside the MinGW toolchain.
+  for example) keeps working. This also holds when `CMAKE_INSTALL_LIBDIR` is
+  nested (such as `lib/tstore`); if it is an absolute path, the `.pc` uses that
+  path directly and the tree is no longer relocatable.
+- **pkg-config is required** on the machine running `go build`. Use
+  [pkgconf](https://github.com/pkgconf/pkgconf), which is what current Linux
+  distributions, Homebrew and MSYS2 ship as `pkg-config`. On Windows, install it
+  from MSYS2 alongside the MinGW toolchain.
+- **Paths containing spaces** work with pkgconf, which escapes the install
+  location when it expands `tstore.pc`. The older freedesktop `pkg-config`
+  (0.29.x) has not been tested and may split such paths into separate
+  arguments; if you are stuck with it, install to a path without spaces.
 
 ### Adding a dependency
 
