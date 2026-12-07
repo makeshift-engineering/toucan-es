@@ -8,6 +8,15 @@ The broker is written in Go and links `libtstore` in-process through cgo. The
 only boundary between the two is the plain C11 header
 [`include/tstore/tstore.h`](include/tstore/tstore.h); no C++ types cross it.
 
+The interface and formats are specified in [`docs/contracts/`](../docs/contracts):
+
+- [`storage-abi.md`](../docs/contracts/storage-abi.md): the C interface, memory
+  ownership and concurrency rules
+- [`record-batch.md`](../docs/contracts/record-batch.md): the Record Batch v2
+  format shared with the Go client codec
+- [`on-disk.md`](../docs/contracts/on-disk.md): every file under a log dir, and
+  crash recovery
+
 ## Requirements
 
 | Tool           | Version                                                                                     |
@@ -25,6 +34,66 @@ while. Later configures reuse vcpkg's binary cache.
 The sanitizer and fuzzing presets need Clang, and `fuzz` needs a Clang build
 that includes libFuzzer. Apple Clang does not, so on macOS install LLVM from
 Homebrew instead.
+
+## Development container
+
+[`.devcontainer/`](../.devcontainer) defines a Fedora-based image with the
+whole toolchain at pinned versions: GCC, Clang with the sanitizer and libFuzzer
+runtimes, clang-format and clang-tidy from the same LLVM release, CMake, Ninja,
+vcpkg at the manifest's `builtin-baseline`, and pkg-config, ccache, gcovr, gdb,
+lldb, strace and perf. CI uses the same image, published as
+`ghcr.io/makeshift-engineering/toucan-es-devcontainer`.
+
+Open the repository in VS Code with the Dev Containers extension (or any tool
+that supports `devcontainer.json`) and run:
+
+```sh
+make bootstrap storage storage-test
+```
+
+The vcpkg binary cache and the ccache directory live in Docker volumes, so
+dependencies are only built once, even when the container is rebuilt.
+
+The container is started with `SYS_PTRACE`, which gdb, lldb, strace and
+LeakSanitizer need. `perf` also needs the host to allow it: set
+`kernel.perf_event_paranoid` to 1 or lower on the host, or run the container
+with `--privileged`.
+
+To update a tool, change its version in the
+[`Dockerfile`](../.devcontainer/Dockerfile) and rebuild. The vcpkg commit is
+always read from `vcpkg.json`, so bumping the baseline there is enough.
+
+## Make targets
+
+The `Makefile` at the repository root wraps the commands in the next sections.
+Every storage target takes a preset through `PRESET` (default `dev`):
+
+| Target         | What it does                                                                     |
+| -------------- | -------------------------------------------------------------------------------- |
+| `bootstrap`    | Checks tool versions, fetches vcpkg dependencies, installs the pre-commit hook   |
+| `storage`      | Configures, builds and installs into `build/install/<preset>/`                   |
+| `storage-test` | Builds and runs the unit and golden tests (`ctest -L "unit\|golden"`)            |
+| `golden`       | Builds and runs the golden corpus tests only                                     |
+| `fmt`          | Formats every C and C++ file under `storage/` with clang-format                  |
+| `fmt-check`    | Fails if any of those files is not formatted                                     |
+| `lint`         | Runs clang-tidy over `storage/` using the preset's `compile_commands.json`       |
+
+```sh
+make bootstrap                        # once per checkout
+make storage storage-test             # dev preset
+PRESET=asan make storage storage-test # with AddressSanitizer and UBSan
+PRESET=release make storage           # the build the broker links against
+```
+
+`bootstrap` works outside the container too: it reports anything missing or
+too old, and fetches the baseline commit into your vcpkg checkout if it is not
+there yet. It warns if your clang-format's major version differs from the
+container's, because other versions may format code differently from CI.
+
+The pre-commit hook rejects commits whose staged C and C++ files under
+`storage/` are not formatted; run `make fmt` and stage the result. It does not
+replace an existing `pre-commit` hook. To bypass it for a single commit, use
+`git commit --no-verify`.
 
 ## Building
 

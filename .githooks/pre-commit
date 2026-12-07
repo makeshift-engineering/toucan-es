@@ -1,0 +1,19 @@
+#!/bin/sh
+# Rejects a commit if any staged C or C++ file under storage/ is not formatted
+# with clang-format. Installed by `make bootstrap`; fix failures with `make fmt`.
+
+files=$(git diff --cached --name-only --diff-filter=ACMR -- \
+  'storage/*.c' 'storage/*.cc' 'storage/*.cpp' 'storage/*.h' 'storage/*.hpp')
+[ -n "$files" ] || exit 0
+
+if ! command -v clang-format >/dev/null 2>&1; then
+  echo "pre-commit: clang-format not found" >&2
+  exit 1
+fi
+
+# Paths under storage/ contain no whitespace, so word splitting is safe here.
+# shellcheck disable=SC2086
+if ! clang-format --dry-run --Werror $files; then
+  echo "pre-commit: the files above are not formatted; run 'make fmt' and stage the result" >&2
+  exit 1
+fi
