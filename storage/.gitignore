@@ -1,0 +1,81 @@
+
+# --------------------------------------------------
+# CMake build directories
+# --------------------------------------------------
+
+/build/
+cmake-build-*/
+**/CMakeFiles/
+**/CMakeCache.txt
+**/cmake_install.cmake
+**/compile_commands.json
+**/CTestTestfile.cmake
+
+# --------------------------------------------------
+# vcpkg downloaded/installed dependencies
+# --------------------------------------------------
+
+/vcpkg_installed/
+**/vcpkg_installed/
+
+# --------------------------------------------------
+# Compiler outputs
+# --------------------------------------------------
+
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.dylib
+*.exe
+*.pdb
+*.ilk
+*.exp
+
+# --------------------------------------------------
+# Test and profiling outputs
+# --------------------------------------------------
+
+/coverage/
+**/Testing/
+*.gcda
+*.gcno
+*.gcov
+*.profraw
+*.profdata
+
+# --------------------------------------------------
+# Local CMake configuration
+# --------------------------------------------------
+
+CMakeUserPresets.json
+**/CMakeUserPresets.json
+
+# --------------------------------------------------
+# IDE files
+# --------------------------------------------------
+
+.idea/
+
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+
+# --------------------------------------------------
+# OS-generated files
+# --------------------------------------------------
+
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --------------------------------------------------
+# Temporary files
+# --------------------------------------------------
+
+*.tmp
+*.swp
