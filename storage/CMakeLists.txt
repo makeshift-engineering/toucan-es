@@ -69,6 +69,9 @@ set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# tstore does not use C++ modules. Scanning for them slows every build and adds
+# GCC-only flags to compile_commands.json that clang-tidy cannot parse.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 # Only TSTORE_API symbols are exported.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
