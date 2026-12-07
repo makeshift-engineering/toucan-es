@@ -34,7 +34,7 @@ this interface) and [on-disk.md](on-disk.md) (the files the engine writes).
    undefined behaviour. `0` is never a valid handle.
 3. **Forward-compatible structs.** Every struct passed by pointer as a single
    value starts with `uint32_t struct_size`. See [Conventions](#conventions).
-4. **Batches, not records.** Only whole Record Batch v2 byte ranges and
+4. **Batches, not records.** Only whole record batch byte ranges and
    fixed-size header summaries cross the boundary. The broker never decodes
    records on the produce path, and there is never more than one call per
    partition per request.
@@ -226,7 +226,7 @@ Current `log_start_offset`, `log_end_offset` (LEO), `recovery_point`,
 
 #### `tstore_append(P, uint8_t* buf, size_t len, const tstore_append_opts*, tstore_append_result* result_out)`
 
-`buf` holds one or more concatenated Record Batch v2 batches. Every batch is
+`buf` holds one or more concatenated record batches. Every batch is
 validated before any byte is written; if one fails, nothing is appended
 (all-or-nothing). The validation rules are in
 [record-batch.md](record-batch.md#validation-on-append).
@@ -260,8 +260,8 @@ Copy mode. Copies whole batches into `dst`:
   broker passes the high watermark, or the last stable offset for
   `read_committed`; both always fall on batch boundaries;
 - stopping before `max_bytes` would be exceeded. If the very first batch is
-  larger than `max_bytes` and `min_one_batch` is non-zero, it is returned anyway
-  (Kafka's KIP-74 behaviour).
+  larger than `max_bytes` and `min_one_batch` is non-zero, it is returned anyway,
+  so a consumer with a small fetch size never stalls on a large batch.
 
 `start_offset == LEO` returns 0 bytes and `TSTORE_OK`. A `start_offset` outside
 `[log_start_offset, LEO]` returns `TSTORE_ERR_OFFSET_OUT_OF_RANGE`. If `cap` is
@@ -299,7 +299,7 @@ returns fewer headers.
 
 #### `tstore_offset_for_timestamp(P, int64_t timestamp, int64_t* offset_out, int64_t* timestamp_out)`
 
-Serves `ListOffsets` by timestamp, with Kafka's semantics: returns the offset
+Serves `ListOffsets` requests by timestamp: returns the offset
 and timestamp of the first **record** whose timestamp is at least `timestamp`,
 or -1 and -1 if there is none. The engine uses the time index to find the
 starting position, skips batches whose `maxTimestamp` is below `timestamp`, and
@@ -408,15 +408,15 @@ comments do not.
 ### `tstore_partition_config`
 
 The effective topic configuration, resolved by the broker from broker defaults
-and topic overrides. Each field corresponds to the Kafka topic config named in
-the header comment. `-1` means unlimited for `retention_ms` and
+and topic overrides. Each field corresponds to the topic config named in its
+header comment (the names clients use to set it). `-1` means unlimited for `retention_ms` and
 `retention_bytes`, and never for `flush_messages` and `flush_ms`.
 `min_cleanable_dirty_ratio_permille` is `min.cleanable.dirty.ratio` multiplied
 by 1000 (so 0.5 is 500).
 
 ### `tstore_batch_header`
 
-One per batch, from `tstore_scan_headers()`. Fields mirror the Record Batch v2
+One per batch, from `tstore_scan_headers()`. Fields mirror the record batch
 header ([record-batch.md](record-batch.md#batch-header)), plus
 `file_position` (byte offset of the batch in its segment) and `size_bytes`
 (total batch size). For control batches, `control_type` is
@@ -425,11 +425,12 @@ otherwise they are `TSTORE_CONTROL_NONE` and -1.
 
 ## Status codes
 
-Values are stable and never reused. The Kafka error column is the mapping the
-broker applies at its request-handler boundary.
+Values are stable and never reused. The client error column is the wire
+protocol error the broker returns to clients for each status. The names and
+codes are fixed by the protocol that existing clients speak.
 
-| Status | Value | Kafka error (code) | Meaning and handling |
-| ------ | ----- | ------------------ | -------------------- |
+| Status | Value | Client error (code) | Meaning and handling |
+| ------ | ----- | ------------------- | -------------------- |
 | `TSTORE_OK` | 0 | `NONE` (0) | |
 | `TSTORE_ERR_OFFSET_OUT_OF_RANGE` | 1 | `OFFSET_OUT_OF_RANGE` (1) | Offset outside `[log_start, LEO]`. Consumers apply `auto.offset.reset`; followers truncate or reset. |
 | `TSTORE_ERR_CORRUPT` | 2 | `CORRUPT_MESSAGE` (2) | Bad CRC, length or magic. On produce the client resends. |
@@ -467,10 +468,10 @@ Each is open for review before 1.0.
 | ------ | ------ |
 | Output structs also start with `struct_size` (the plan required it for inputs only). | Without it, a newer library writing a grown result struct would overflow an older caller's buffer. |
 | `skip_crc_check` instead of `verify_crc`. | A zero-filled (older or partly initialised) options struct must mean "verify". |
-| Topic names in array elements are inline 256-byte buffers, not pointers. | Arrays of structs containing Go pointers cannot be passed through cgo. Kafka limits topic names to 249 bytes. |
+| Topic names in array elements are inline 256-byte buffers, not pointers. | Arrays of structs containing Go pointers cannot be passed through cgo. Topic names are at most 249 bytes. |
 | `tstore_region.handle` is an `int64_t` native handle rather than an `int` fd. | It must hold a Windows `HANDLE` as well as a POSIX fd. |
 | `tstore_truncate_to` takes `flags` (`TSTORE_TRUNCATE_FORCE`). | The plan mentions a force option without a parameter for it. |
 | `tstore_partition_get_info`, `tstore_get_stats`, `tstore_partition_get_stats`. | `tstore_partition_info` and `tstore_partition_stats` are struct names; C does not allow a function with the same name. |
 | `tstore_error` has an `os_error` field. | Disk errors are hard to diagnose without the OS error code. |
-| `tstore_offset_for_timestamp` finds the first matching record, not the first matching batch. | That is what Kafka's `ListOffsets` returns, and results are checked against Apache Kafka. |
-| A follower append may start above LEO; it must not start below it. | Compaction removes whole batches, so a compacted leader log has offset gaps that followers must replicate. Kafka rejects only appends that start below LEO. |
+| `tstore_offset_for_timestamp` finds the first matching record, not the first matching batch. | That is what clients expect from `ListOffsets`: the offset of the record, not of the batch around it. |
+| A follower append may start above LEO; it must not start below it. | Compaction removes whole batches, so a compacted leader log has offset gaps that followers must replicate. |

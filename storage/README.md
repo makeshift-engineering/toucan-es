@@ -12,8 +12,8 @@ The interface and formats are specified in [`docs/contracts/`](../docs/contracts
 
 - [`storage-abi.md`](../docs/contracts/storage-abi.md): the C interface, memory
   ownership and concurrency rules
-- [`record-batch.md`](../docs/contracts/record-batch.md): the Record Batch v2
-  format shared with the Go client codec
+- [`record-batch.md`](../docs/contracts/record-batch.md): the record batch
+  format shared with the Go codec
 - [`on-disk.md`](../docs/contracts/on-disk.md): every file under a log dir, and
   crash recovery
 
@@ -76,13 +76,14 @@ Every storage target takes a preset through `PRESET` (default `dev`):
 | `golden`       | Builds and runs the golden corpus tests only                                     |
 | `fmt`          | Formats every C and C++ file under `storage/` with clang-format                  |
 | `fmt-check`    | Fails if any of those files is not formatted                                     |
-| `lint`         | Runs clang-tidy over `storage/` using the preset's `compile_commands.json`       |
+| `lint`         | Runs clang-tidy over `storage/`; with `LINT_BASE=<rev>`, only files changed since it |
 
 ```sh
 make bootstrap                        # once per checkout
 make storage storage-test             # dev preset
 PRESET=asan make storage storage-test # with AddressSanitizer and UBSan
 PRESET=release make storage           # the build the broker links against
+make lint LINT_BASE=origin/main       # clang-tidy on files changed since main
 ```
 
 `bootstrap` works outside the container too: it reports anything missing or
@@ -94,6 +95,30 @@ The pre-commit hook rejects commits whose staged C and C++ files under
 `storage/` are not formatted; run `make fmt` and stage the result. It does not
 replace an existing `pre-commit` hook. To bypass it for a single commit, use
 `git commit --no-verify`.
+
+## Continuous integration
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs these targets
+inside the devcontainer image on every pull request and push to `main`:
+
+| Job           | Runs                                                       | When                                      |
+| ------------- | ---------------------------------------------------------- | ----------------------------------------- |
+| `lint`        | `make fmt-check`, then `make lint` on the changed files    | storage changes                           |
+| `cpp (gcc)`   | `make storage-test` with the `dev` preset on GCC           | storage changes                           |
+| `cpp (clang)` | the same on Clang                                          | storage changes                           |
+| `cpp (asan)`  | `make storage-test` with the `asan` preset                 | storage changes                           |
+| `tsan`        | `make storage-test` with the `tsan` preset                 | `src/{engine,partition,cleaner}/` changes |
+| `go-tstore`   | `release` build, installed and linked through `tstore.pc`  | storage changes                           |
+
+"Storage changes" covers `storage/`, `spec/`, the devcontainer, the Makefile,
+`scripts/`, the clang-format and clang-tidy configs and the workflow itself. A
+job that does not apply is skipped, which counts as passing. Run the workflow
+by hand (`workflow_dispatch`) to force every job. `go-tstore` only checks the
+link until the cgo binding exists; it then runs the Go tests as well.
+
+vcpkg binaries and ccache are cached per job, so a typical run rebuilds only
+what changed. If a job fails, its CTest and vcpkg logs are attached to the run
+as an artifact.
 
 ## Building
 

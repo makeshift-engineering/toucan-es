@@ -1,19 +1,26 @@
-# Record Batch v2
+# Record batch format
 
 **Version:** 0.9 (draft)
 
-Toucan ES stores and transmits records in Apache Kafka's Record Batch format,
-magic version 2, byte for byte. This document is the specification both codecs
-implement:
+Toucan ES stores and transmits records in batches. A batch is a fixed header
+followed by its records, optionally compressed as one block. The same bytes a
+producer sends are written to disk and later sent to consumers, so the broker
+never re-encodes records.
+
+The layout is byte-compatible with the batches that Apache Kafka clients
+produce and consume, so existing clients can talk to a Toucan ES broker. That is
+the only reason for the fixed values below, such as the `magic` byte.
+
+This document is the specification both codecs implement:
 
 - the C++ codec in `storage/src/codec`, which is authoritative for what is
   written to disk, and
-- the Go codec in `pkg/kafka/recordbatch`, used by clients and by the broker to
-  read batch headers.
+- the Go codec in `pkg/recordbatch`, used by clients and by the broker to read
+  batch headers.
 
 The two implementations share no code. They are kept in agreement by the
-[golden corpus](#golden-corpus): bytes captured from a real Apache Kafka broker
-that both must decode identically.
+[golden corpus](#golden-corpus): reference bytes that both must decode
+identically.
 
 Related contracts: [storage-abi.md](storage-abi.md) (how batches are passed to
 the storage engine) and [on-disk.md](on-disk.md) (how they are stored).
@@ -53,7 +60,7 @@ A batch is a 61-byte header followed by the records section.
 | 0      | 8    | `baseOffset`           | int64  | Broker (leader)  | The producer sends 0. Followers keep the leader's value. |
 | 8      | 4    | `batchLength`          | int32  | Producer         | Bytes after this field. Total batch size is `batchLength + 12`. |
 | 12     | 4    | `partitionLeaderEpoch` | int32  | Broker (leader)  | The producer sends -1. |
-| 16     | 1    | `magic`                | int8   | Producer         | Always 2. |
+| 16     | 1    | `magic`                | int8   | Producer         | Always 2. Identifies the format; there is only one, so this is a fixed value the clients write, not a version number. |
 | 17     | 4    | `crc`                  | uint32 | Producer         | CRC-32C (Castagnoli) of bytes 21 to the end of the batch. |
 | 21     | 2    | `attributes`           | int16  | Producer         | See [Attributes](#attributes). |
 | 23     | 4    | `lastOffsetDelta`      | int32  | Producer         | Offset of the last record relative to `baseOffset`. |
@@ -182,7 +189,8 @@ to the storage engine.
 
 ## Golden corpus
 
-The corpus is captured from a pinned Apache Kafka 4.x broker and lives in
+The corpus is captured once from a pinned Apache Kafka 4.x broker, as an
+independent reference for the client-facing bytes, and lives in
 `spec/testdata/recordbatch/` (single batches) and `spec/testdata/segments/`
 (whole partition directories). Each case has the raw bytes (`*.bin`) and the
 expected decoded content (`*.json`): header fields, CRC and records.

@@ -185,7 +185,7 @@ typedef struct tstore_config {
 
 /*
  * Effective topic configuration, resolved by the broker and pushed to the
- * engine. Field names follow the Kafka topic configs they come from.
+ * engine. Each field's comment names the topic config it comes from.
  */
 typedef struct tstore_partition_config {
   uint32_t struct_size;
@@ -286,7 +286,7 @@ typedef struct tstore_region {
   uint64_t lease_id;
 } tstore_region;
 
-/* Summary of one Record Batch v2 header, without decoding its records. */
+/* Summary of one record batch header, without decoding its records. */
 typedef struct tstore_batch_header {
   int64_t base_offset;
   int64_t last_offset;
@@ -412,7 +412,7 @@ TSTORE_API tstore_status tstore_partition_get_info(tstore_partition partition,
                                                    tstore_error* err) TSTORE_NOEXCEPT;
 
 /*
- * Appends one or more concatenated Record Batch v2 batches. Validation is
+ * Appends one or more concatenated record batches. Validation is
  * all-or-nothing before any byte is written. In LEADER and COORDINATOR mode
  * the batches in buf are stamped in place (baseOffset, partitionLeaderEpoch,
  * and with LogAppendTime the attributes, maxTimestamp and CRC).
@@ -460,7 +460,7 @@ TSTORE_API tstore_status tstore_scan_headers(tstore_partition partition, int64_t
 
 /*
  * Offset and timestamp of the first record whose timestamp >= timestamp
- * (Kafka's ListOffsets semantics). Both are -1 if there is none.
+ * (what a ListOffsets request by timestamp returns). Both are -1 if there is none.
  */
 TSTORE_API tstore_status tstore_offset_for_timestamp(tstore_partition partition, int64_t timestamp,
                                                      int64_t* offset_out, int64_t* timestamp_out,

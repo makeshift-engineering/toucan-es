@@ -2,9 +2,13 @@
 
 **Version:** 0.9 (draft)
 
-Every file under a log dir is written by the tstore storage engine in the same
-format Apache Kafka uses. Kafka's own tools must be able to read our data, and
-tstore must be able to read a log dir copied from a Kafka broker.
+Every file under a log dir is written by the tstore storage engine. This
+document specifies each of them and how a partition is recovered after a crash.
+
+Segment and index files use the same layout as Apache Kafka's, so the golden
+corpus of segments captured from a Kafka broker can be used to test tstore, and
+existing tools can inspect our segments (see
+[Compatibility checks](#compatibility-checks)).
 
 Related contracts: [record-batch.md](record-batch.md) (the contents of `.log`
 files) and [storage-abi.md](storage-abi.md) (the calls that write these files).
@@ -26,7 +30,7 @@ files) and [storage-abi.md](storage-abi.md) (the calls that write these files).
 <log dir>/
 ├── meta.properties
 ├── .lock
-├── .kafka_cleanshutdown                 only between a clean shutdown and the next open
+├── .clean_shutdown                      only between a clean shutdown and the next open
 ├── recovery-point-offset-checkpoint
 ├── replication-offset-checkpoint
 ├── log-start-offset-checkpoint
@@ -66,8 +70,8 @@ storage ABI and never writes the files itself.
 
 The broker writes the Raft `quorum-state` file and metadata snapshot
 (`*.checkpoint`) files inside `__cluster_metadata-0/` itself; they are not part
-of this contract. tstore ignores files it does not recognise, including the
-`*.snapshot` producer-state files a Kafka broker leaves behind.
+of this contract. tstore ignores files it does not recognise, such as the
+`*.snapshot` files in the golden corpus's partition directories.
 
 ## Common rules
 
@@ -93,7 +97,7 @@ last one, the **active segment**, is appended to. A new segment is started
 
 ### `.log`
 
-Record Batch v2 batches ([record-batch.md](record-batch.md)) concatenated with
+Record batches ([record-batch.md](record-batch.md)) concatenated with
 no padding and no file header. Append-only; the only other change is
 truncation of the tail. Positions within a segment are `int32`, so a segment is
 at most 2 GiB.
@@ -214,7 +218,7 @@ version: 0
 topic_id: <topic id>
 ```
 
-The topic ID is a UUID in Kafka's text form: URL-safe base64 without padding,
+The topic ID is a 128-bit UUID written as URL-safe base64 without padding,
 22 characters.
 
 ### `meta.properties`
@@ -235,7 +239,7 @@ An empty file locked with an exclusive OS file lock (`flock` on POSIX,
 `LockFileEx` on Windows) for as long as an engine has the log dir open, so two
 processes cannot use the same log dir.
 
-### `.kafka_cleanshutdown`
+### `.clean_shutdown`
 
 An empty file written as the last step of a clean shutdown and deleted when the
 log dir is next opened. If it is present at open, recovery is skipped.
@@ -268,10 +272,11 @@ through `tstore_recovery_info` (segments scanned, bytes truncated, duration).
 
 The format is correct when both of these hold:
 
-- Kafka's `kafka-dump-log.sh --files <segment> --deep-iteration` and
-  `--verify-index-only` succeed on segments written by tstore.
 - tstore opens and reads every partition directory in the golden corpus
-  (`spec/testdata/segments/`), which was captured from an Apache Kafka broker.
+  (`spec/testdata/segments/`).
+- An independent reader accepts segments written by tstore. The reader used is
+  Apache Kafka's `kafka-dump-log.sh --files <segment> --deep-iteration` and
+  `--verify-index-only`, because the corpus was captured with the same version.
 
-Where this document and Kafka's behaviour disagree, Kafka's behaviour, as
-captured in the golden corpus, is correct, and this document is fixed.
+Where this document and the golden corpus disagree, the corpus is correct and
+this document is fixed.
