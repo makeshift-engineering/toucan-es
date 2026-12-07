@@ -1,10 +1,18 @@
 # Development and CI image for Toucan ES.
 #
-# Every tool that affects a build is pinned to an exact version. Fedora keeps
-# the packages a release shipped with in its base repository for the life of
-# the release, so the versions below stay installable. To update a tool, take
-# the new version from https://packages.fedoraproject.org (or the upstream
-# release page for CMake), rebuild the image, and run
+# Every tool that affects a build is pinned to an exact version. Pins name
+# builds from the release's base repository
+# (dl.fedoraproject.org/pub/fedora/linux/releases/45/Everything/), which never
+# changes during the release. Do not pin a build that only exists in the
+# updates repository: it is deleted when a newer update replaces it.
+#
+# GCC is the exception. Its runtime libraries (libgcc, libstdc++) are already
+# in the base image, so the compiler must be built from the same sources. It is
+# pinned by upstream version only, and dnf picks the build that matches the
+# image.
+#
+# To update a tool, pick a version from those repository listings (or the
+# upstream release page for CMake), rebuild the image, and run
 # `make bootstrap storage storage-test` inside it.
 #
 # The build context is the repository root, so the vcpkg commit can be read
@@ -24,8 +32,8 @@ FROM ${FEDORA_IMAGE}
 
 # Read by scripts/bootstrap.sh to warn when a host clang-format differs from
 # the one in this image.
-ARG GCC_VERSION=16.2.1-3.fc45
-ARG LLVM_VERSION=23.1.1-1.fc45
+ARG GCC_VERSION=16.2.1
+ARG LLVM_VERSION=23.1.2-2.fc45
 
 RUN dnf install -y --setopt=install_weak_deps=False \
         gcc-${GCC_VERSION} \
@@ -40,7 +48,7 @@ RUN dnf install -y --setopt=install_weak_deps=False \
         ccache-4.13.6-3.fc45 \
         gcovr-8.6-3.fc45 \
         gdb-17.2-6.fc45 \
-        strace-7.3-1.fc45 \
+        strace-7.2-1.fc45 \
         perf-7.2.11-300.fc45 \
         curl diffutils findutils git-core git-lfs make procps-ng python3 \
         shadow-utils sudo tar unzip which zip \
