@@ -9,6 +9,10 @@ CLANG_FORMAT ?= clang-format
 CLANG_TIDY ?= clang-tidy
 RUN_CLANG_TIDY ?= run-clang-tidy
 
+# Set to a git revision (CI uses the pull request's base branch) to lint only
+# the C and C++ sources changed since it. Empty lints every source.
+LINT_BASE ?=
+
 STORAGE_BUILD := storage/build/$(PRESET)
 
 # Tracked and new (not ignored) C and C++ files under storage/.
@@ -32,7 +36,7 @@ help:
 	@echo "  golden        build and run the golden corpus tests only"
 	@echo "  fmt           format C and C++ sources under storage/ in place"
 	@echo "  fmt-check     fail if any source under storage/ is not formatted"
-	@echo "  lint          run clang-tidy over storage/ sources"
+	@echo "  lint          run clang-tidy over storage/ sources (LINT_BASE=<rev>: changed ones only)"
 
 .PHONY: bootstrap
 bootstrap:
@@ -68,7 +72,21 @@ fmt:
 fmt-check:
 	$(CLANG_FORMAT) --dry-run --Werror $(STORAGE_SOURCES)
 
+# Depends on the build so compile_commands.json reflects the current CMake files.
+# run-clang-tidy treats each file argument as a regex matched against the paths
+# in compile_commands.json. Headers are checked through the sources that use them.
 .PHONY: lint
-lint: $(STORAGE_BUILD)/CMakeCache.txt
+lint: storage-build
+ifeq ($(LINT_BASE),)
 	$(RUN_CLANG_TIDY) -quiet -p $(STORAGE_BUILD) -clang-tidy-binary $(CLANG_TIDY) \
 		'/storage/(src|tests|tools)/'
+else
+	@files=$$(git diff --name-only --diff-filter=ACMR --merge-base $(LINT_BASE) -- \
+		'storage/*.c' 'storage/*.cc' 'storage/*.cpp'); \
+	if [ -z "$$files" ]; then \
+		echo "lint: no C or C++ sources changed since $(LINT_BASE)"; \
+	else \
+		echo "lint:" $$files; \
+		$(RUN_CLANG_TIDY) -quiet -p $(STORAGE_BUILD) -clang-tidy-binary $(CLANG_TIDY) $$files; \
+	fi
+endif

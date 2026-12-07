@@ -1,0 +1,66 @@
+name: Run in the devcontainer
+description: >
+  Runs commands inside the devcontainer image with persistent vcpkg and ccache
+  caches, and uploads the build logs if they fail. Expects the repository to be
+  checked out.
+
+inputs:
+  run:
+    description: Shell commands to run from the repository root inside the container.
+    required: true
+  cache-key:
+    description: Unique per job (and matrix entry), so jobs never share or overwrite caches.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Lets the image build reuse layers from the published image. Pull requests
+    # from forks get no token, and build the image without the layer cache.
+    - name: Log in to GHCR
+      if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+      uses: docker/login-action@v4
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+
+    # vcpkg's binary cache is keyed by each package's ABI hash, so restoring an
+    # older one is safe: only packages whose inputs changed are rebuilt.
+    - name: Restore the vcpkg binary cache
+      uses: actions/cache@v6
+      with:
+        path: .cache/vcpkg
+        key: vcpkg-${{ inputs.cache-key }}-${{ hashFiles('storage/vcpkg.json', '.devcontainer/Dockerfile') }}
+        restore-keys: vcpkg-${{ inputs.cache-key }}-
+
+    - name: Restore ccache
+      uses: actions/cache@v6
+      with:
+        path: .cache/ccache
+        key: ccache-${{ inputs.cache-key }}-${{ github.sha }}
+        restore-keys: ccache-${{ inputs.cache-key }}-
+
+    - name: Run in the devcontainer
+      uses: devcontainers/ci@v0.3
+      with:
+        imageName: ghcr.io/makeshift-engineering/toucan-es-devcontainer
+        cacheFrom: ghcr.io/makeshift-engineering/toucan-es-devcontainer:latest
+        push: never
+        runCmd: |
+          set -euo pipefail
+          export VCPKG_DEFAULT_BINARY_CACHE="$PWD/.cache/vcpkg"
+          export CCACHE_DIR="$PWD/.cache/ccache" CCACHE_MAXSIZE=500M
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE" "$CCACHE_DIR"
+          ${{ inputs.run }}
+
+    - name: Upload build logs
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: logs-${{ inputs.cache-key }}
+        path: |
+          storage/build/*/Testing/Temporary/
+          storage/build/*/vcpkg-manifest-install.log
+          storage/build/*/CMakeFiles/CMakeConfigureLog.yaml
+        if-no-files-found: ignore
