@@ -41,6 +41,7 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
             concurrency:
+              - 'storage/src/capi/handle_table.h'
               - 'storage/src/engine/**'
               - 'storage/src/partition/**'
               - 'storage/src/cleaner/**'

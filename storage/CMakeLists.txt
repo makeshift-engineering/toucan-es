@@ -119,6 +119,7 @@ else()
 endif()
 
 add_library(tstore STATIC
+  src/capi/error.cpp
   src/capi/tstore_capi.cpp
 )
 

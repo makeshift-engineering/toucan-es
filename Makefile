@@ -34,6 +34,7 @@ help:
 	@echo "  storage       configure, build and install tstore into storage/build/install/<preset>"
 	@echo "  storage-test  build and run the unit and golden tests"
 	@echo "  golden        build and run the golden corpus tests only"
+	@echo "  coverage      run the tests with the coverage preset and write a line coverage report"
 	@echo "  fmt           format C and C++ sources under storage/ in place"
 	@echo "  fmt-check     fail if any source under storage/ is not formatted"
 	@echo "  lint          run clang-tidy over storage/ sources (LINT_BASE=<rev>: changed ones only)"
@@ -63,6 +64,19 @@ storage-test: storage-build
 .PHONY: golden
 golden: storage-build
 	cd storage && ctest --preset $(PRESET) -L golden
+
+# Always uses the coverage preset, whatever PRESET is. Counters from earlier
+# runs are cleared first, so the report covers this run only.
+COVERAGE_BUILD := storage/build/coverage
+
+.PHONY: coverage
+coverage:
+	@if [ -d $(COVERAGE_BUILD) ]; then find $(COVERAGE_BUILD) -name '*.gcda' -delete; fi
+	$(MAKE) --no-print-directory PRESET=coverage storage-test
+	@mkdir -p $(COVERAGE_BUILD)/report
+	cd storage && gcovr --root . --filter src/ --txt --print-summary \
+		--html-details build/coverage/report/index.html build/coverage
+	@echo "coverage: open $(COVERAGE_BUILD)/report/index.html"
 
 .PHONY: fmt
 fmt:
