@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -43,8 +44,12 @@ class HandleTable {
   std::size_t live_ = 0;  // not slots_.size() - free_.size(): retired slots are neither
 
  public:
-  // Adds object and returns its id, which is never 0.
+  // Adds object and returns its id, which is never 0. Throws
+  // std::invalid_argument if object is null: an empty slot means "closed".
   std::uint64_t insert(std::shared_ptr<T> object) {
+    if (object == nullptr) {
+      throw std::invalid_argument("HandleTable::insert: null object");
+    }
     std::unique_lock lock(mutex_);
     std::uint32_t index = 0;
     if (free_.empty()) {
@@ -60,16 +65,16 @@ class HandleTable {
     return make_id(slot.generation, index);
   }
 
-  // Returns the object for id, or null with the reason in *state.
-  std::shared_ptr<T> find(std::uint64_t id, HandleState* state) const {
+  // Returns the object for id, or null. Either way, state says why.
+  std::shared_ptr<T> find(std::uint64_t id, HandleState& state) const {
     std::shared_lock lock(mutex_);
     const Slot* slot = locate(id, state);
     return slot != nullptr ? slot->object : nullptr;
   }
 
-  // Removes the object for id and returns it, or null with the reason in
-  // *state. Afterwards id reports kClosed.
-  std::shared_ptr<T> remove(std::uint64_t id, HandleState* state) {
+  // Removes the object for id and returns it, or returns null. Either way,
+  // state says why. Afterwards id reports kClosed.
+  std::shared_ptr<T> remove(std::uint64_t id, HandleState& state) {
     std::unique_lock lock(mutex_);
     Slot* slot = locate(id, state);
     if (slot == nullptr) {
@@ -108,23 +113,23 @@ class HandleTable {
     return static_cast<std::uint32_t>(id & 0xffff'ffffu);
   }
 
-  // Returns the live slot for id, or null with the reason in *state. One body
-  // for const and non-const callers. Caller holds mutex_.
-  auto locate(this auto& self, std::uint64_t id, HandleState* state) -> decltype(&self.slots_[0]) {
+  // Returns the live slot for id, or null. Either way, state says why. One
+  // body for const and non-const callers. Caller holds mutex_.
+  auto locate(this auto& self, std::uint64_t id, HandleState& state) -> decltype(&self.slots_[0]) {
     const std::uint32_t index = index_of(id);
     const std::uint32_t generation = generation_of(id);
     if (generation == 0 || index >= self.slots_.size()) {
-      *state = HandleState::kInvalid;
+      state = HandleState::kInvalid;
       return nullptr;
     }
     auto& slot = self.slots_[index];
     if (generation == slot.generation && slot.object != nullptr) {
-      *state = HandleState::kLive;
+      state = HandleState::kLive;
       return &slot;
     }
     // Generations only grow, so an older one was issued and then removed. A
     // retired slot keeps its last generation with no object.
-    *state = generation <= slot.generation ? HandleState::kClosed : HandleState::kInvalid;
+    state = generation <= slot.generation ? HandleState::kClosed : HandleState::kInvalid;
     return nullptr;
   }
 };

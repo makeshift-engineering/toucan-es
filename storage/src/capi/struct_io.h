@@ -1,7 +1,8 @@
 // struct_size handling for the single-value structs in tstore.h. The rules are
 // in "Conventions" in docs/contracts/storage-abi.md: the library reads and
 // writes at most struct_size bytes, treats fields beyond it as zero, and
-// rejects a struct_size below the struct's first published size.
+// rejects a NULL struct or a struct_size below the struct's first published
+// size. Callers report a false return as TSTORE_ERR_INVALID_ARGUMENT.
 #ifndef TSTORE_CAPI_STRUCT_IO_H_
 #define TSTORE_CAPI_STRUCT_IO_H_
 
@@ -29,10 +30,14 @@ concept AbiStruct =
 
 // Copies the caller's input struct *in into *out, which is the full size of
 // this library's version. Fields the caller's version lacks are zero. Returns
-// false, leaving *out unspecified, if in->struct_size is too small.
+// false, leaving *out unspecified, if in is null or in->struct_size is too
+// small. out is the library's own struct and must not be null.
 template <AbiStruct T>
 [[nodiscard]] bool load_struct(const T* in, T* out) noexcept {
   static_assert(offsetof(T, struct_size) == 0, "struct_size must be the first field");
+  if (in == nullptr) {
+    return false;
+  }
   std::uint32_t size = 0;
   std::memcpy(&size, in, sizeof size);
   if (size < kFirstPublishedSize<T>) {
@@ -45,10 +50,13 @@ template <AbiStruct T>
 
 // Writes value into the caller's output struct *out, at most out->struct_size
 // bytes of it. out->struct_size keeps the caller's value. Returns false,
-// writing nothing, if out->struct_size is too small.
+// writing nothing, if out is null or out->struct_size is too small.
 template <AbiStruct T>
 [[nodiscard]] bool store_struct(const T& value, T* out) noexcept {
   static_assert(offsetof(T, struct_size) == 0, "struct_size must be the first field");
+  if (out == nullptr) {
+    return false;
+  }
   std::uint32_t size = 0;
   std::memcpy(&size, out, sizeof size);
   if (size < kFirstPublishedSize<T>) {

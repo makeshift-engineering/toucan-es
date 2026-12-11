@@ -89,8 +89,9 @@ it was compiled against. The engine:
 - reads at most `struct_size` bytes of an input struct, and treats any field
   beyond it as zero;
 - writes at most `struct_size` bytes of an output struct;
-- rejects a `struct_size` smaller than the struct's first published size with
-  `TSTORE_ERR_INVALID_ARGUMENT`.
+- rejects a `NULL` struct pointer, unless the function documents it as
+  optional, and a `struct_size` smaller than the struct's first published size,
+  with `TSTORE_ERR_INVALID_ARGUMENT`.
 
 New fields are therefore only ever added at the end, and must be designed so
 that zero means "behave as before". `reserved*` fields must be zero.

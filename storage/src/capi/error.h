@@ -49,15 +49,30 @@ inline tstore_status not_implemented(tstore_error* err, std::string_view functio
 }
 
 // Runs body, the implementation of an exported function, so that no exception
-// crosses the ABI. body returns a tstore_status and fills err itself for the
-// failures it returns. Exceptions map to:
+// crosses the ABI. body returns a tstore_status and should fill err, with
+// set_error, for the failures it returns; if it returns one without doing so,
+// guard fills err with "no detail" rather than leave it stale. Exceptions map
+// to:
 //   Error                          its own code and os_error
 //   std::system_error (OS errors)  TSTORE_ERR_IO, with the error number
 //   std::bad_alloc, anything else  TSTORE_ERR_INTERNAL
 template <typename Body>
 tstore_status guard(tstore_error* err, std::string_view function, Body&& body) noexcept {
   try {
-    return std::forward<Body>(body)();
+    tstore_status saved = TSTORE_OK;
+    if (err != nullptr) {
+      saved = err->code;
+      err->code = TSTORE_OK;
+    }
+    const tstore_status status = std::forward<Body>(body)();
+    if (err != nullptr) {
+      if (status == TSTORE_OK) {
+        err->code = saved;
+      } else if (err->code != status) {
+        return set_error(err, status, function, "no detail");
+      }
+    }
+    return status;
   } catch (const Error& e) {
     return set_error(err, e.code(), function, e.what(), e.os_error());
   } catch (const std::bad_alloc&) {

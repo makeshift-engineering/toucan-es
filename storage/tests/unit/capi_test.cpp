@@ -202,6 +202,30 @@ TEST(Guard, ReturnedStatusPassesThrough) {
   EXPECT_STREQ(err.message, "fn: offset 9 > LEO 4");
 }
 
+TEST(Guard, ReturnedFailureWithoutDetailStillFillsError) {
+  tstore_error err = poisoned_error();
+  EXPECT_EQ(run_guarded(&err, [] { return TSTORE_ERR_CORRUPT; }), TSTORE_ERR_CORRUPT);
+  EXPECT_EQ(err.code, TSTORE_ERR_CORRUPT);
+  EXPECT_EQ(err.os_error, 0);
+  EXPECT_STREQ(err.message, "fn: no detail");
+}
+
+TEST(Guard, ErrorCodeAlwaysMatchesReturnedStatus) {
+  tstore_error err = poisoned_error();
+  EXPECT_EQ(run_guarded(&err,
+                        [&] {
+                          tstore::capi::set_error(&err, TSTORE_ERR_IO, "fn", "write failed");
+                          return TSTORE_ERR_CORRUPT;
+                        }),
+            TSTORE_ERR_CORRUPT);
+  EXPECT_EQ(err.code, TSTORE_ERR_CORRUPT);
+}
+
+TEST(Guard, NullErrorIsAllowed) {
+  EXPECT_EQ(run_guarded(nullptr, [] { return TSTORE_ERR_CORRUPT; }), TSTORE_ERR_CORRUPT);
+  EXPECT_EQ(run_guarded(nullptr, [] { return TSTORE_OK; }), TSTORE_OK);
+}
+
 TEST(Guard, ErrorExceptionKeepsItsCodeAndOsError) {
   tstore_error err = poisoned_error();
   EXPECT_EQ(run_guarded(&err,
@@ -309,6 +333,11 @@ TEST(StructSize, LoadRejectsSizeBelowFirstPublished) {
   EXPECT_FALSE(load_struct(&zero, &loaded));
 }
 
+TEST(StructSize, LoadRejectsNull) {
+  GrowingStruct loaded{};
+  EXPECT_FALSE(load_struct<GrowingStruct>(nullptr, &loaded));
+}
+
 TEST(StructSize, StoreToOlderCallerWritesOnlyItsBytes) {
   // The caller's struct is version 1, followed by memory it owns.
   struct CallerMemory {
@@ -334,6 +363,10 @@ TEST(StructSize, StoreRejectsSizeBelowFirstPublished) {
   EXPECT_EQ(out.a, -1);
 }
 
+TEST(StructSize, StoreRejectsNull) {
+  EXPECT_FALSE(store_struct<GrowingStruct>(GrowingStruct{sizeof(GrowingStruct), 7, 9}, nullptr));
+}
+
 // Handle tables
 
 TEST(HandleTable, IdsAreNeverZeroAndFindTheirObject) {
@@ -341,7 +374,7 @@ TEST(HandleTable, IdsAreNeverZeroAndFindTheirObject) {
   const uint64_t id = table.insert(std::make_shared<int>(5));
   EXPECT_NE(id, 0u);
   HandleState state{};
-  const std::shared_ptr<int> found = table.find(id, &state);
+  const std::shared_ptr<int> found = table.find(id, state);
   EXPECT_EQ(state, HandleState::kLive);
   ASSERT_NE(found, nullptr);
   EXPECT_EQ(*found, 5);
@@ -351,10 +384,10 @@ TEST(HandleTable, UseAfterRemoveReportsClosed) {
   HandleTable<int> table;
   const uint64_t id = table.insert(std::make_shared<int>(5));
   HandleState state{};
-  ASSERT_NE(table.remove(id, &state), nullptr);
-  EXPECT_EQ(table.find(id, &state), nullptr);
+  ASSERT_NE(table.remove(id, state), nullptr);
+  EXPECT_EQ(table.find(id, state), nullptr);
   EXPECT_EQ(state, HandleState::kClosed);
-  EXPECT_EQ(table.remove(id, &state), nullptr);
+  EXPECT_EQ(table.remove(id, state), nullptr);
   EXPECT_EQ(state, HandleState::kClosed);
 }
 
@@ -362,26 +395,26 @@ TEST(HandleTable, ReusedSlotDoesNotReviveOldHandle) {
   HandleTable<int> table;
   const uint64_t old_id = table.insert(std::make_shared<int>(1));
   HandleState state{};
-  table.remove(old_id, &state);
+  table.remove(old_id, state);
   const uint64_t new_id = table.insert(std::make_shared<int>(2));
 
   EXPECT_NE(new_id, old_id);
   EXPECT_EQ(new_id & 0xffff'ffffu, old_id & 0xffff'ffffu) << "the slot should be reused";
-  EXPECT_EQ(table.find(old_id, &state), nullptr);
+  EXPECT_EQ(table.find(old_id, state), nullptr);
   EXPECT_EQ(state, HandleState::kClosed);
-  ASSERT_NE(table.find(new_id, &state), nullptr);
-  EXPECT_EQ(*table.find(new_id, &state), 2);
+  ASSERT_NE(table.find(new_id, state), nullptr);
+  EXPECT_EQ(*table.find(new_id, state), 2);
 }
 
 TEST(HandleTable, UnissuedIdsAreInvalid) {
   HandleTable<int> table;
   HandleState state{};
-  EXPECT_EQ(table.find(0, &state), nullptr);
+  EXPECT_EQ(table.find(0, state), nullptr);
   EXPECT_EQ(state, HandleState::kInvalid);
   const uint64_t id = table.insert(std::make_shared<int>(1));
-  EXPECT_EQ(table.find(id + 1, &state), nullptr);  // a slot that does not exist
+  EXPECT_EQ(table.find(id + 1, state), nullptr);  // a slot that does not exist
   EXPECT_EQ(state, HandleState::kInvalid);
-  EXPECT_EQ(table.find(id + (uint64_t{1} << 32), &state), nullptr);  // a future generation
+  EXPECT_EQ(table.find(id + (uint64_t{1} << 32), state), nullptr);  // a future generation
   EXPECT_EQ(state, HandleState::kInvalid);
 }
 
@@ -389,9 +422,15 @@ TEST(HandleTable, RemovedObjectOutlivesItsHandleWhileInUse) {
   HandleTable<int> table;
   const uint64_t id = table.insert(std::make_shared<int>(3));
   HandleState state{};
-  const std::shared_ptr<int> in_use = table.find(id, &state);
-  table.remove(id, &state);
+  const std::shared_ptr<int> in_use = table.find(id, state);
+  table.remove(id, state);
   EXPECT_EQ(*in_use, 3);
+  EXPECT_EQ(table.size(), 0u);
+}
+
+TEST(HandleTable, NullObjectIsRejected) {
+  HandleTable<int> table;
+  EXPECT_THROW(table.insert(nullptr), std::invalid_argument);
   EXPECT_EQ(table.size(), 0u);
 }
 
@@ -420,13 +459,13 @@ TEST(HandleTable, ConcurrentUseNeverReturnsAnotherIdsObject) {
       latest[thread].store(id, std::memory_order_release);
 
       HandleState state{};
-      if (table.find(id, &state) != object || state != HandleState::kLive) {
+      if (table.find(id, state) != object || state != HandleState::kLive) {
         ++errors;
       }
 
       const uint64_t other = latest[(thread + 1 + i) % kThreads].load(std::memory_order_acquire);
       if (other != 0) {
-        if (const auto found = table.find(other, &state)) {
+        if (const auto found = table.find(other, state)) {
           const uint64_t found_id = found->id.load(std::memory_order_acquire);
           if (state != HandleState::kLive || (found_id != 0 && found_id != other)) {
             ++errors;
@@ -436,7 +475,7 @@ TEST(HandleTable, ConcurrentUseNeverReturnsAnotherIdsObject) {
         }
       }
 
-      if (table.remove(id, &state) != object || table.find(id, &state) != nullptr ||
+      if (table.remove(id, state) != object || table.find(id, state) != nullptr ||
           state != HandleState::kClosed) {
         ++errors;
       }
