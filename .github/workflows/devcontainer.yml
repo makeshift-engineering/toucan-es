@@ -46,5 +46,6 @@ jobs:
           refFilterForPush: refs/heads/main
           eventFilterForPush: push,workflow_dispatch
           runCmd: |
+            set -euo pipefail
             make bootstrap storage storage-test
             PRESET=asan make storage storage-test

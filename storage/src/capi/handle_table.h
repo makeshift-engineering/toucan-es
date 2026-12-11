@@ -40,6 +40,7 @@ class HandleTable {
   mutable std::shared_mutex mutex_;
   std::vector<Slot> slots_;
   std::vector<std::uint32_t> free_;
+  std::size_t live_ = 0;  // not slots_.size() - free_.size(): retired slots are neither
 
  public:
   // Adds object and returns its id, which is never 0.
@@ -55,6 +56,7 @@ class HandleTable {
     }
     Slot& slot = slots_[index];
     slot.object = std::move(object);
+    ++live_;
     return make_id(slot.generation, index);
   }
 
@@ -73,20 +75,26 @@ class HandleTable {
     if (slot == nullptr) {
       return nullptr;
     }
-    std::shared_ptr<T> object = std::move(slot->object);
-    slot->object.reset();
     // A slot whose generation would wrap is retired rather than reused, so an
     // id can never become live again.
-    if (slot->generation < std::numeric_limits<std::uint32_t>::max()) {
-      ++slot->generation;
+    const bool reuse = slot->generation < std::numeric_limits<std::uint32_t>::max();
+    // Growing the free list is the only step that can throw, so it comes
+    // first: if it fails, nothing has changed and the id is still live.
+    if (reuse) {
       free_.push_back(index_of(id));
     }
+    std::shared_ptr<T> object = std::move(slot->object);  // leaves the slot empty
+    if (reuse) {
+      ++slot->generation;
+    }
+    --live_;
     return object;
   }
 
+  // The number of live objects.
   std::size_t size() const {
     std::shared_lock lock(mutex_);
-    return slots_.size() - free_.size();
+    return live_;
   }
 
  private:

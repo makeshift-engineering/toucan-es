@@ -180,7 +180,7 @@ typedef struct tstore_config {
   int64_t retention_check_interval_ms; /* how often retention runs */
   int64_t cleaner_dedupe_buffer_bytes; /* memory for the compaction key map */
   int64_t file_delete_delay_ms;        /* delay before deleting removed segments */
-  int64_t lease_timeout_ms;            /* force-release zero-copy leases after this */
+  int64_t lease_timeout_ms;            /* log zero-copy leases held longer than this */
 } tstore_config;
 
 /*

@@ -283,8 +283,11 @@ equal to `length`.
 #### `tstore_release_region(E, uint64_t lease_id)`
 
 Releases a lease. Idempotent: releasing an unknown or already-released lease
-returns `TSTORE_OK`. Leases not released within `lease_timeout_ms` are logged
-and released by the engine.
+returns `TSTORE_OK`. The engine never releases a lease on its own, because the
+caller may still be sending from the handle: once the lease ends, the file can
+be deleted and the descriptor closed and reused for another file. A lease held
+longer than `lease_timeout_ms` is logged as a likely leak, with its partition
+and age, and stays valid until it is released.
 
 #### `tstore_scan_headers(P, int64_t from_offset, tstore_batch_header* buf, size_t cap, size_t* count_out, int64_t* next_offset_out)`
 
@@ -403,7 +406,7 @@ comments do not.
 | `retention_check_interval_ms` | How often retention runs (`log.retention.check.interval.ms`). |
 | `cleaner_dedupe_buffer_bytes` | Memory for the compaction cleaner's key-to-offset map. |
 | `file_delete_delay_ms` | Delay between removing a segment from the log and deleting its files (`file.delete.delay.ms`). |
-| `lease_timeout_ms` | Zero-copy leases older than this are force-released. |
+| `lease_timeout_ms` | Zero-copy leases held longer than this are logged as likely leaks. They are not released (see `tstore_release_region`). |
 
 ### `tstore_partition_config`
 
@@ -475,3 +478,4 @@ Each is open for review before 1.0.
 | `tstore_error` has an `os_error` field. | Disk errors are hard to diagnose without the OS error code. |
 | `tstore_offset_for_timestamp` finds the first matching record, not the first matching batch. | That is what clients expect from `ListOffsets`: the offset of the record, not of the batch around it. |
 | A follower append may start above LEO; it must not start below it. | Compaction removes whole batches, so a compacted leader log has offset gaps that followers must replicate. |
+| Zero-copy leases are never force-released; `lease_timeout_ms` only logs. | A force-released handle could be closed and reused for another file while the broker is still sending from it, so a consumer would receive the wrong bytes. |

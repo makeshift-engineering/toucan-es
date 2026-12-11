@@ -166,8 +166,29 @@ entries, append-only, created only when the first entry is written:
 | 18     | 8    | `lastOffset`       | int64 |
 | 26     | 8    | `lastStableOffset` | int64 |
 
-Offsets are absolute, not relative. If the file is missing or damaged, it is
-rebuilt from the control batches in the segment.
+Offsets are absolute, not relative. `firstOffset` is the offset of the
+transaction's first batch, `lastOffset` is the offset of its ABORT marker, and
+`lastStableOffset` is the last stable offset right after the marker: the first
+offset of the earliest transaction still open, or `lastOffset + 1` if none is.
+
+If the file is missing or damaged, it is rebuilt as described below.
+
+**Rebuilding.** An ABORT marker carries the producer ID but not the offset
+where its transaction began, which can lie in an earlier segment. So a
+segment's `.txnindex` cannot be rebuilt from that segment alone. The engine
+scans batch headers forward from the log start offset, reading the control
+record of each control batch, and keeps, per producer ID, the first offset of
+that producer's open transaction:
+
+- A transactional, non-control batch from a producer with no open transaction
+  opens one at the batch's base offset.
+- A control batch closes the producer's open transaction. If it is an ABORT
+  marker, an entry is appended to the `.txnindex` of the segment that holds the
+  marker.
+
+A transaction that began before the log start offset is treated as beginning at
+its first remaining batch, since nothing earlier can be read. The scan reads
+only headers and control records, never other records.
 
 ## Checkpoint files
 
@@ -255,7 +276,10 @@ recovered as it is opened:
    partition's recovery point.
 3. **Validate.** Scan each of those segments from its start, checking every
    batch's length, magic and CRC. Rebuild its `.index` and `.timeindex` from
-   the batches. Rebuild `.txnindex` from its control batches.
+   the batches. Rebuild its `.txnindex` by the scan in
+   [`.txnindex`](#txnindex-aborted-transaction-index), which starts at the log
+   start offset because a transaction aborted in this segment may have begun
+   in an earlier one.
 4. **Truncate.** At the first invalid batch, truncate the segment there and
    delete every later segment.
 5. **Repair the rest.** Trim the leader-epoch cache to the new end of the log,

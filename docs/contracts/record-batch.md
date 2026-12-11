@@ -123,7 +123,7 @@ recompresses a batch on the produce path.
 | Codec  | Block format |
 | ------ | ------------ |
 | gzip   | A gzip stream (RFC 1952). |
-| snappy | Snappy in the Xerial framing used by the Java client (`\x82SNAPPY\0` header, then length-prefixed chunks). Decoders must also accept a raw, unframed Snappy block, which some clients send. |
+| snappy | Snappy in the Xerial framing used by the Java client: a 16-byte header (the 8 magic bytes `\x82SNAPPY\0`, then two int32 fields, `version` and `compatibleVersion`, both normally 1), then chunks, each an int32 length followed by that many bytes of raw Snappy block. Decoders must also accept a raw, unframed Snappy block, which some clients send. |
 | lz4    | The LZ4 frame format. |
 | zstd   | A Zstandard frame. |
 
@@ -203,9 +203,15 @@ Both codecs must satisfy these rules:
   identical to the `.bin`.
 - **Positive cases, compressed:** encoding produces a batch that decodes to the
   expected content and has a valid CRC. Byte equality is not required.
-- **Negative cases** (flipped CRC bit, truncated batch, `batchLength` past the
-  end, wrong magic, `lastOffsetDelta` inconsistent with `recordCount`): both
-  codecs reject them with the same class of error.
+- **Negative cases, malformed bytes** (flipped CRC bit, truncated batch,
+  `batchLength` past the end, wrong magic): both codecs reject them with the
+  same class of error, whatever they are doing with the batch.
+- **Negative cases, producer validation** (`recordCount` not equal to
+  `lastOffsetDelta + 1`): rejected only by the checks applied to a producer's
+  batch ([Validation on append](#validation-on-append), checks 5–8, `LEADER`
+  and `COORDINATOR` mode). Compaction produces batches with fewer records than
+  `lastOffsetDelta + 1`, so decoding, reading from disk and `FOLLOWER` appends
+  must accept that shape.
 
 The corpus is append-only. Existing cases are never edited; new cases are
 added through the same review as a change to this document.
