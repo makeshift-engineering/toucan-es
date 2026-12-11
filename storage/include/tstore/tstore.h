@@ -10,7 +10,8 @@
  *
  * Conventions:
  *   - Every function except tstore_abi_version() returns a tstore_status and
- *     takes a trailing tstore_error* that may be NULL.
+ *     takes a trailing tstore_error* that may be NULL. The caller need not
+ *     initialise it; it is filled in only on failure.
  *   - Every struct passed by pointer to a single value starts with
  *     uint32_t struct_size, set by the caller to sizeof the struct it was
  *     compiled against. The library reads and writes at most that many bytes,
@@ -380,7 +381,9 @@ TSTORE_API tstore_status tstore_set_time_ms(tstore_engine engine, int64_t now_ms
 
 /*
  * Opens a partition, creating its directory if absent. Runs crash recovery if
- * the log dir was not shut down cleanly. recovery_out may be NULL.
+ * the log dir was not shut down cleanly, or if the partition holds an ABORT
+ * marker without its .txnindex entry (see tstore_txnindex_append).
+ * recovery_out may be NULL.
  */
 TSTORE_API tstore_status tstore_partition_open(tstore_engine engine, const char* topic,
                                                size_t topic_len, int32_t partition,
@@ -512,11 +515,21 @@ TSTORE_API tstore_status tstore_read_hwm_checkpoint(tstore_engine engine, tstore
                                                     size_t cap, size_t* count_out,
                                                     tstore_error* err) TSTORE_NOEXCEPT;
 
-/* fsyncs everything below up_to_offset and advances the recovery point. */
+/*
+ * fsyncs everything below up_to_offset and advances the recovery point, never
+ * past an ABORT marker whose .txnindex entry is missing.
+ */
 TSTORE_API tstore_status tstore_flush(tstore_partition partition, int64_t up_to_offset,
                                       tstore_error* err) TSTORE_NOEXCEPT;
 
-/* Records an aborted transaction in the .txnindex of the segment holding last_offset. */
+/*
+ * Records an aborted transaction in the .txnindex of the segment holding
+ * last_offset. Called after appending the ABORT marker, before releasing the
+ * partition's append lock. No flush, by the broker or the engine, moves the
+ * recovery point past a marker until its entry is written. If this call fails,
+ * the broker takes the partition offline and closes it; the next open recovers
+ * the partition and rebuilds the entry.
+ */
 TSTORE_API tstore_status tstore_txnindex_append(tstore_partition partition,
                                                 const tstore_aborted_txn* txn,
                                                 tstore_error* err) TSTORE_NOEXCEPT;

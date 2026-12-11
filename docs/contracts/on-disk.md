@@ -175,8 +175,7 @@ offset of the earliest transaction still open, or `lastOffset + 1` if none is.
 has no `.txnindex`, so a missing file is valid and never by itself a reason to
 rebuild. A `.txnindex` is rebuilt only when:
 
-- recovery after an unclean shutdown rebuilds it for an unflushed segment (see
-  [Recovery](#recovery)), or
+- recovery rebuilds it for an unflushed segment (see [Recovery](#recovery)), or
 - the file is damaged: its size is not a whole number of entries, an entry's
   `version` is not 0, or entries' `lastOffset` values do not increase or fall
   outside the segment.
@@ -276,12 +275,17 @@ processes cannot use the same log dir.
 ### `.clean_shutdown`
 
 An empty file written as the last step of a clean shutdown and deleted when the
-log dir is next opened. If it is present at open, recovery is skipped.
+log dir is next opened. If it is present at open, recovery is skipped, except
+for the partitions described in [Recovery](#recovery).
 
 ## Recovery
 
 When a log dir is opened without a clean-shutdown marker, each partition is
-recovered as it is opened:
+recovered as it is opened. A partition that holds an ABORT marker without its
+`.txnindex` entry is also recovered, even after a clean shutdown; its recovery
+point is never above that marker (see
+[storage-abi.md](storage-abi.md#transactions)).
+Recovery proceeds as follows:
 
 1. **Finish interrupted operations.** Delete files ending in `.deleted` and
    `.cleaned`. For each `.swap` file, complete the swap it was part of.

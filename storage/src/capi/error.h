@@ -4,7 +4,9 @@
 #ifndef TSTORE_CAPI_ERROR_H_
 #define TSTORE_CAPI_ERROR_H_
 
+#include <array>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <new>
 #include <stdexcept>
@@ -56,18 +58,21 @@ inline tstore_status not_implemented(tstore_error* err, std::string_view functio
 //   Error                          its own code and os_error
 //   std::system_error (OS errors)  TSTORE_ERR_IO, with the error number
 //   std::bad_alloc, anything else  TSTORE_ERR_INTERNAL
+//
+// Callers need not initialise *err, so err->code is saved and restored as raw
+// bytes: reading it as an integer before it is written would be undefined.
 template <typename Body>
 tstore_status guard(tstore_error* err, std::string_view function, Body&& body) noexcept {
   try {
-    tstore_status saved = TSTORE_OK;
+    std::array<unsigned char, sizeof(tstore_status)> saved{};
     if (err != nullptr) {
-      saved = err->code;
+      std::memcpy(saved.data(), &err->code, saved.size());
       err->code = TSTORE_OK;
     }
     const tstore_status status = std::forward<Body>(body)();
     if (err != nullptr) {
       if (status == TSTORE_OK) {
-        err->code = saved;
+        std::memcpy(&err->code, saved.data(), saved.size());
       } else if (err->code != status) {
         return set_error(err, status, function, "no detail");
       }

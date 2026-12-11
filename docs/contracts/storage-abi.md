@@ -72,7 +72,8 @@ The interface version is independent of the library's release version
 `tstore_status` (`int32_t`), `TSTORE_OK` on success.
 
 **Errors.** Every such function takes a trailing `tstore_error* err`, which may
-be `NULL`. On failure, if `err` is not `NULL`, the engine fills it in:
+be `NULL` and need not be initialised. On failure, if `err` is not `NULL`, the
+engine fills it in:
 
 | Field      | Meaning                                                         |
 | ---------- | --------------------------------------------------------------- |
@@ -147,7 +148,7 @@ the caller's buffer in place. The bytes it may change, per batch, are:
 | `tstore_append`, `tstore_truncate_to`, `tstore_truncate_fully_and_start_at`, `tstore_epoch_assign`, `tstore_txnindex_append`, `tstore_flush` | **Single writer per partition.** The broker holds the partition's append lock. Different partitions may be written concurrently. |
 | `tstore_read`, `tstore_read_region`, `tstore_scan_headers`, `tstore_offset_for_timestamp`, `tstore_partition_get_info`, `tstore_epoch_end_offset`, `tstore_aborted_txns` | Any number of concurrent callers, also concurrent with the writer. Each call sees a consistent prefix of the log: everything appended before the call began. |
 | `tstore_set_stable_bounds`, `tstore_get_stats`, `tstore_partition_get_stats`, `tstore_release_region` | Any thread, any time. |
-| Engine background threads | Internal. They may swap a partition's segment list (copy-on-write), never hold a partition lock across disk I/O, and never call into Go. |
+| Engine background threads | Internal. They may swap a partition's segment list (copy-on-write), never hold a partition lock across disk I/O, and never call into Go. Their flushes follow the recovery-point rule in `tstore_txnindex_append`. |
 
 **Blocking budget.** Every blocking cgo call occupies an OS thread. The broker
 limits concurrent blocking calls (`tstore_append`, `tstore_flush`,
@@ -181,8 +182,9 @@ output-array convention.
 
 #### `tstore_close(E)`
 
-Stops the background threads, flushes every partition, writes all checkpoint
-files and the clean-shutdown marker in each log dir, releases the locks, and
+Stops the background threads, flushes every partition (subject to the
+recovery-point rule in `tstore_txnindex_append`), writes all checkpoint files and
+the clean-shutdown marker in each log dir, releases the locks, and
 invalidates every handle that came from this engine. Open partitions are closed
 implicitly.
 
@@ -198,7 +200,9 @@ backwards.
 #### `tstore_partition_open(E, topic, topic_len, int32_t partition, const tstore_partition_config*, tstore_partition* partition_out, tstore_recovery_info* recovery_out)`
 
 Creates the partition directory if it does not exist. If the log dir was not
-shut down cleanly, runs crash recovery on the partition (see
+shut down cleanly, or the partition holds an ABORT marker without its
+`.txnindex` entry (see `tstore_txnindex_append`), runs crash recovery on the
+partition (see
 [on-disk.md](on-disk.md#recovery)) and reports what it did in `recovery_out`,
 which may be `NULL`. Opening a partition that is already open returns
 `TSTORE_ERR_INVALID_ARGUMENT`.
@@ -358,21 +362,42 @@ Uses the output-array convention.
 #### `tstore_flush(P, int64_t up_to_offset)`
 
 fsyncs everything below `up_to_offset`, including the `.txnindex` entries for
-the ABORT markers in that range, and advances the recovery point.
+the ABORT markers in that range, and advances the recovery point. It never
+advances the recovery point past an ABORT marker whose entry is missing (see
+`tstore_txnindex_append`). The same rule applies to every flush the engine makes
+on its own.
 
 ### Transactions
 
 #### `tstore_txnindex_append(P, const tstore_aborted_txn* txn)`
 
-Called by the broker after it appends an ABORT marker. Appends the entry to the
-`.txnindex` of the segment that contains `txn->last_offset`.
+Called by the broker after it appends an ABORT marker, before it releases the
+partition's append lock. Appends the entry to the `.txnindex` of the segment
+that contains `txn->last_offset`.
 
-The broker makes this call before it releases the partition's append lock
-after appending the marker. Since `tstore_flush` needs the same lock, no flush
-can advance the recovery point past a marker whose entry is not yet written.
-Recovery relies on that: below the recovery point, a missing `.txnindex` means
-the segment has no aborted transactions (see
-[on-disk.md](on-disk.md#txnindex-aborted-transaction-index)).
+Recovery trusts the `.txnindex` files below the recovery point: there, a missing
+file means the segment has no aborted transactions (see
+[on-disk.md](on-disk.md#txnindex-aborted-transaction-index)). The append lock
+does not protect this, because the engine also flushes without it (time-based
+flushes, `tstore_partition_close`, `tstore_close`). So the engine guarantees,
+on every path that advances the recovery point:
+
+- The recovery point never passes an ABORT marker in the log whose entry has
+  not been written by `tstore_txnindex_append`. Advancing past a marker fsyncs
+  its entry along with the segment.
+- A partition still holding such a marker, for example because
+  `tstore_txnindex_append` failed, is recovered from at most the marker's offset
+  the next time it is opened. This holds in the same process and after a
+  restart, even if the log dir was shut down cleanly. Recovery then rebuilds
+  the segment's `.txnindex`.
+
+How the engine tracks these markers, in memory and across a restart, is left to
+its design.
+
+If `tstore_txnindex_append` fails, the broker takes the partition offline, as
+for `TSTORE_ERR_IO`, and closes its handle. It does not retry the call or append
+more batches to the partition. Recovery restores the entry when the partition
+is next opened.
 
 #### `tstore_aborted_txns(P, int64_t start_offset, int64_t end_offset, tstore_aborted_txn* buf, size_t cap, size_t* count_out)`
 

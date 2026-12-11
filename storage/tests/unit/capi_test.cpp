@@ -221,6 +221,18 @@ TEST(Guard, ErrorCodeAlwaysMatchesReturnedStatus) {
   EXPECT_EQ(err.code, TSTORE_ERR_CORRUPT);
 }
 
+// Callers need not initialise the error (`tstore_error err;`), so guard must
+// not read err->code as a value before writing it. Sanitizers do not flag a
+// plain copy of an indeterminate value, so this documents the case and checks
+// that guard still fills the error on failure.
+TEST(Guard, UninitialisedErrorIsAllowed) {
+  tstore_error err;  // NOLINT(cppcoreguidelines-pro-type-member-init): deliberately uninitialised
+  EXPECT_EQ(run_guarded(&err, [] { return TSTORE_OK; }), TSTORE_OK);
+  EXPECT_EQ(run_guarded(&err, [] { return TSTORE_ERR_CORRUPT; }), TSTORE_ERR_CORRUPT);
+  EXPECT_EQ(err.code, TSTORE_ERR_CORRUPT);
+  EXPECT_STREQ(err.message, "fn: no detail");
+}
+
 TEST(Guard, NullErrorIsAllowed) {
   EXPECT_EQ(run_guarded(nullptr, [] { return TSTORE_ERR_CORRUPT; }), TSTORE_ERR_CORRUPT);
   EXPECT_EQ(run_guarded(nullptr, [] { return TSTORE_OK; }), TSTORE_OK);
