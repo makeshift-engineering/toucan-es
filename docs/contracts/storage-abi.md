@@ -356,7 +356,8 @@ Uses the output-array convention.
 
 #### `tstore_flush(P, int64_t up_to_offset)`
 
-fsyncs everything below `up_to_offset` and advances the recovery point.
+fsyncs everything below `up_to_offset`, including the `.txnindex` entries for
+the ABORT markers in that range, and advances the recovery point.
 
 ### Transactions
 
@@ -364,6 +365,13 @@ fsyncs everything below `up_to_offset` and advances the recovery point.
 
 Called by the broker after it appends an ABORT marker. Appends the entry to the
 `.txnindex` of the segment that contains `txn->last_offset`.
+
+The broker makes this call before it releases the partition's append lock
+after appending the marker. Since `tstore_flush` needs the same lock, no flush
+can advance the recovery point past a marker whose entry is not yet written.
+Recovery relies on that: below the recovery point, a missing `.txnindex` means
+the segment has no aborted transactions (see
+[on-disk.md](on-disk.md#txnindex-aborted-transaction-index)).
 
 #### `tstore_aborted_txns(P, int64_t start_offset, int64_t end_offset, tstore_aborted_txn* buf, size_t cap, size_t* count_out)`
 

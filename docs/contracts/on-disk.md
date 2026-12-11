@@ -171,20 +171,33 @@ transaction's first batch, `lastOffset` is the offset of its ABORT marker, and
 `lastStableOffset` is the last stable offset right after the marker: the first
 offset of the earliest transaction still open, or `lastOffset + 1` if none is.
 
-If the file is missing or damaged, it is rebuilt as described below.
+**A missing file is an empty index.** A segment without aborted transactions
+has no `.txnindex`, so a missing file is valid and never by itself a reason to
+rebuild. A `.txnindex` is rebuilt only when:
+
+- recovery after an unclean shutdown rebuilds it for an unflushed segment (see
+  [Recovery](#recovery)), or
+- the file is damaged: its size is not a whole number of entries, an entry's
+  `version` is not 0, or entries' `lastOffset` values do not increase or fall
+  outside the segment.
 
 **Rebuilding.** An ABORT marker carries the producer ID but not the offset
 where its transaction began, which can lie in an earlier segment. So a
 segment's `.txnindex` cannot be rebuilt from that segment alone. The engine
-scans batch headers forward from the log start offset, reading the control
-record of each control batch, and keeps, per producer ID, the first offset of
-that producer's open transaction:
+scans batch headers forward from the log start offset to the end of the last
+segment being rebuilt, reading the control record of each control batch, and
+keeps, per producer ID, the first offset of that producer's open transaction:
 
 - A transactional, non-control batch from a producer with no open transaction
   opens one at the batch's base offset.
 - A control batch closes the producer's open transaction. If it is an ABORT
-  marker, an entry is appended to the `.txnindex` of the segment that holds the
-  marker.
+  marker in a segment being rebuilt, an entry is added to that segment's new
+  index. Markers in other segments only close the transaction; their
+  `.txnindex` files are left as they are.
+
+One scan serves every segment being rebuilt. Each one's new index replaces the
+old file atomically (see [Common rules](#common-rules)); a rebuilt segment with
+no aborted transactions has its `.txnindex` deleted instead.
 
 A transaction that began before the log start offset is treated as beginning at
 its first remaining batch, since nothing earlier can be read. The scan reads
@@ -285,9 +298,11 @@ recovered as it is opened:
 5. **Repair the rest.** Trim the leader-epoch cache to the new end of the log,
    set the recovery point to the log end offset, and fsync.
 
-A clean open still checks each segment's indexes: a size that is not a whole
-number of entries, offsets that do not increase, or entries past the end of the
-`.log` cause that index to be rebuilt. A missing index is rebuilt.
+A clean open still checks each segment's `.index` and `.timeindex`: a size that
+is not a whole number of entries, offsets that do not increase, or entries past
+the end of the `.log` cause that index to be rebuilt, and so does a missing one.
+A `.txnindex` is rebuilt only if it is damaged; a missing one is an empty index
+(see [`.txnindex`](#txnindex-aborted-transaction-index)).
 
 Recovery never aborts the process on corrupt data. It reports what it did
 through `tstore_recovery_info` (segments scanned, bytes truncated, duration).
