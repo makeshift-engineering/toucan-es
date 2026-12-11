@@ -88,19 +88,30 @@ fmt-check:
 
 # Depends on the build so compile_commands.json reflects the current CMake files.
 # run-clang-tidy treats each file argument as a regex matched against the paths
-# in compile_commands.json. Headers are checked through the sources that use them.
+# in compile_commands.json. Headers are checked through the sources that include
+# them, and their diagnostics are reported (clang-tidy's default header filter).
+RUN_TIDY = $(RUN_CLANG_TIDY) -quiet -p $(STORAGE_BUILD) -clang-tidy-binary $(CLANG_TIDY)
+LINT_ALL = '/storage/(src|tests|tools)/'
+
+# With LINT_BASE, only sources changed since it are linted. A changed header can
+# affect any source, so it means linting everything, and so does a LINT_BASE git
+# cannot diff against (for example, a commit missing after a force-push).
 .PHONY: lint
 lint: storage-build
 ifeq ($(LINT_BASE),)
-	$(RUN_CLANG_TIDY) -quiet -p $(STORAGE_BUILD) -clang-tidy-binary $(CLANG_TIDY) \
-		'/storage/(src|tests|tools)/'
+	$(RUN_TIDY) $(LINT_ALL)
 else
-	@files=$$(git diff --name-only --diff-filter=ACMR --merge-base $(LINT_BASE) -- \
-		'storage/*.c' 'storage/*.cc' 'storage/*.cpp'); \
-	if [ -z "$$files" ]; then \
-		echo "lint: no C or C++ sources changed since $(LINT_BASE)"; \
+	@if ! files=$$(git diff --name-only --diff-filter=ACMR --merge-base $(LINT_BASE) -- \
+			'storage/*.c' 'storage/*.cc' 'storage/*.cpp' 'storage/*.h' 'storage/*.hpp'); then \
+		echo "lint: cannot diff against $(LINT_BASE); linting every source"; \
+		$(RUN_TIDY) $(LINT_ALL); \
+	elif [ -z "$$files" ]; then \
+		echo "lint: no C or C++ files changed since $(LINT_BASE)"; \
+	elif printf '%s\n' $$files | grep -qE '\.(h|hpp)$$'; then \
+		echo "lint: headers changed since $(LINT_BASE); linting every source"; \
+		$(RUN_TIDY) $(LINT_ALL); \
 	else \
 		echo "lint:" $$files; \
-		$(RUN_CLANG_TIDY) -quiet -p $(STORAGE_BUILD) -clang-tidy-binary $(CLANG_TIDY) $$files; \
+		$(RUN_TIDY) $$files; \
 	fi
 endif
