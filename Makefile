@@ -5,6 +5,8 @@
 
 PRESET ?= dev
 
+GO ?= go
+GOLANGCI_LINT ?= golangci-lint
 CLANG_FORMAT ?= clang-format
 CLANG_TIDY ?= clang-tidy
 RUN_CLANG_TIDY ?= run-clang-tidy
@@ -18,6 +20,9 @@ STORAGE_BUILD := storage/build/$(PRESET)
 # Tracked and new (not ignored) C and C++ files under storage/.
 STORAGE_SOURCES = $(shell git ls-files --cached --others --exclude-standard -- \
 	'storage/*.c' 'storage/*.cc' 'storage/*.cpp' 'storage/*.h' 'storage/*.hpp')
+
+# Tracked and new (not ignored) Go files.
+GO_SOURCES = $(shell git ls-files --cached --others --exclude-standard -- '*.go')
 
 # Targets run one at a time even under `make -j`: `make bootstrap storage`
 # must not configure the same build directory twice in parallel. Ninja
@@ -35,9 +40,14 @@ help:
 	@echo "  storage-test  build and run the unit and golden tests"
 	@echo "  golden        build and run the golden corpus tests only"
 	@echo "  coverage      run the tests with the coverage preset and write a line coverage report"
-	@echo "  fmt           format C and C++ sources under storage/ in place"
-	@echo "  fmt-check     fail if any source under storage/ is not formatted"
+	@echo "  fmt           format C, C++ and Go sources in place"
+	@echo "  fmt-check     fail if any C, C++ or Go source is not formatted"
 	@echo "  lint          run clang-tidy over storage/ sources (LINT_BASE=<rev>: changed ones only)"
+	@echo "  go-test       run Go unit tests with -race -short"
+	@echo "  go-lint       run gofmt, golangci-lint and package dependency checks"
+	@echo "  check-deps    verify pkg/ does not import internal/ and cgo stays in internal/storage/tstore"
+	@echo "  gen           run go generate"
+	@echo "  check-gen     run make gen and fail if generated files differ"
 
 .PHONY: bootstrap
 bootstrap:
@@ -81,10 +91,49 @@ coverage:
 .PHONY: fmt
 fmt:
 	$(CLANG_FORMAT) -i $(STORAGE_SOURCES)
+	@if [ -n "$(GO_SOURCES)" ]; then gofmt -w $(GO_SOURCES); fi
 
 .PHONY: fmt-check
 fmt-check:
 	$(CLANG_FORMAT) --dry-run --Werror $(STORAGE_SOURCES)
+	@if [ -n "$(GO_SOURCES)" ]; then \
+		unformatted=$$(gofmt -l $(GO_SOURCES)); \
+		if [ -n "$$unformatted" ]; then echo "$$unformatted"; exit 1; fi; \
+	fi
+
+.PHONY: go-test
+go-test:
+	@if [ -n "$(GO_SOURCES)" ]; then $(GO) test -race -short ./...; else echo "go-test: no Go packages yet"; fi
+
+.PHONY: check-deps
+check-deps:
+	@if [ -d pkg ]; then \
+		for p in $$($(GO) list ./pkg/... 2>/dev/null); do \
+			if $(GO) list -f '{{join .Deps "\n"}}' "$$p" | grep -q '^github\.com/makeshift-engineering/toucan-es/internal/'; then \
+				echo "check-deps: $$p imports internal/" >&2; exit 1; \
+			fi; \
+		done; \
+	fi
+	@cgo_pkgs=$$($(GO) list -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./... 2>/dev/null | grep -v '^github\.com/makeshift-engineering/toucan-es/internal/storage/tstore$$' || true); \
+	if [ -n "$$cgo_pkgs" ]; then \
+		echo "check-deps: cgo outside internal/storage/tstore: $$cgo_pkgs" >&2; exit 1; \
+	fi
+
+.PHONY: go-lint
+go-lint: fmt-check check-deps
+	@if [ -n "$(GO_SOURCES)" ]; then $(GOLANGCI_LINT) run ./...; fi
+
+.PHONY: gen
+gen:
+	@if [ -n "$(GO_SOURCES)" ]; then $(GO) generate ./...; else echo "gen: no Go packages yet"; fi
+
+.PHONY: check-gen
+check-gen: gen
+	@if [ -n "$$(git status --porcelain)" ]; then \
+		echo "check-gen: generated files are out of date" >&2; \
+		git status --short >&2; \
+		exit 1; \
+	fi
 
 # Depends on the build so compile_commands.json reflects the current CMake files.
 # run-clang-tidy treats each file argument as a regex matched against the paths

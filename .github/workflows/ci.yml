@@ -24,6 +24,7 @@ jobs:
     outputs:
       storage: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.storage == 'true' }}
       concurrency: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.concurrency == 'true' }}
+      go: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.go == 'true' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dorny/paths-filter@v4
@@ -46,10 +47,20 @@ jobs:
               - 'storage/src/partition/**'
               - 'storage/src/cleaner/**'
               - '.github/workflows/ci.yml'
+            go:
+              - 'go.mod'
+              - 'go.sum'
+              - '**/*.go'
+              - '.golangci.yml'
+              - '.devcontainer/**'
+              - 'Makefile'
+              - 'scripts/**'
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
 
   lint:
     needs: changes
-    if: needs.changes.outputs.storage == 'true'
+    if: needs.changes.outputs.storage == 'true' || needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -62,9 +73,14 @@ jobs:
           # On a pull request, clang-tidy checks only the files it changes;
           # on main, the files changed by the push; run by hand, every file.
           run: |
-            make fmt-check
-            make bootstrap
-            make lint LINT_BASE=${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+            if [ "${{ needs.changes.outputs.storage }}" = "true" ]; then
+              make fmt-check
+              make bootstrap
+              make lint LINT_BASE=${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+            fi
+            if [ "${{ needs.changes.outputs.go }}" = "true" ]; then
+              make go-lint
+            fi
 
   cpp:
     needs: changes
@@ -123,3 +139,17 @@ jobs:
             cc -std=c11 -o /tmp/tstore-link-check storage/tests/unit/c_abi_test.c \
               $(pkg-config --cflags --libs tstore)
             /tmp/tstore-link-check
+
+  go:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/devcontainer-run
+        with:
+          cache-key: go
+          run: |
+            make go-test
+            if [ -d pkg ]; then CGO_ENABLED=0 go build ./pkg/...; fi

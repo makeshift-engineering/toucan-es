@@ -1,0 +1,52 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - gosec
+    - depguard
+    - revive
+    - gocritic
+    - forbidigo
+
+  settings:
+    depguard:
+      rules:
+        pkg-purity:
+          files:
+            - "**/pkg/**"
+          deny:
+            - pkg: "github.com/makeshift-engineering/toucan-es/internal"
+              desc: "pkg/ must never import internal/"
+        test-only-kgo:
+          files:
+            - "!**/*_test.go"
+            - "!**/test/**"
+          deny:
+            - pkg: "github.com/twmb/franz-go"
+              desc: "franz-go is allowed in tests only"
+        no-cgo-outside:
+          files:
+            - "!**/internal/storage/tstore/**"
+          deny:
+            - pkg: "C"
+              desc: "cgo is only allowed in internal/storage/tstore"
+
+    forbidigo:
+      forbid:
+        - pattern: '^time\.(Now|Sleep|After|NewTimer|Tick)$'
+          msg: "use pkg/clock instead of direct time calls"
+        - pattern: '^math/rand(/v2)?\.(Int|Intn|IntN|Int32|Int32N|Int64|Int64N|Uint32|Uint32N|Uint64|Uint64N|Float32|Float64|Perm|Shuffle|Seed)$'
+          msg: "use an explicit seeded rand.Rand instead of global math/rand"
+
+  exclusions:
+    rules:
+      - path: 'pkg/clock/.*'
+        linters:
+          - forbidigo
+      - path: '.*_test\.go'
+        linters:
+          - forbidigo

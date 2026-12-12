@@ -34,6 +34,8 @@ FROM ${FEDORA_IMAGE}
 # the one in this image.
 ARG GCC_VERSION=16.2.1
 ARG LLVM_VERSION=23.1.2-2.fc45
+ARG GO_VERSION=1.25.1
+ARG GOLANGCI_LINT_VERSION=2.12.2
 
 RUN dnf install -y --setopt=install_weak_deps=False \
         gcc-${GCC_VERSION} \
@@ -67,6 +69,24 @@ RUN case "$(uname -m)" in \
  && tar -xzf /tmp/cmake.tar.gz -C /opt/cmake --strip-components=1 \
  && rm /tmp/cmake.tar.gz
 
+# Go toolchain and golangci-lint (pinned by version and checksum).
+RUN case "$(uname -m)" in \
+        x86_64)  go_arch=amd64; go_sha=7716a0d940a0f6ae8e1f3b3f4f36299dc53e31b16840dbd171254312c41ca12e; lint_sha=8df580d2670fed8fa984aac0507099af8df275e665215f5c7a2ae3943893a553 ;; \
+        aarch64) go_arch=arm64; go_sha=65a3e34fb2126f55b34e1edfc709121660e1be2dee6bdf405fc399a63a95a87d; lint_sha=44cd40a8c76c86755375adfeea52cfd3533cb43d7bd647771e0ae065e166df3a ;; \
+        *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/go.tar.gz \
+        "https://go.dev/dl/go${GO_VERSION}.linux-${go_arch}.tar.gz" \
+ && echo "${go_sha}  /tmp/go.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/go.tar.gz -C /usr/local \
+ && rm /tmp/go.tar.gz \
+ && curl -fsSL -o /tmp/golangci-lint.tar.gz \
+        "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-${go_arch}.tar.gz" \
+ && echo "${lint_sha}  /tmp/golangci-lint.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/golangci-lint.tar.gz -C /usr/local/bin --strip-components=1 \
+        "golangci-lint-${GOLANGCI_LINT_VERSION}-linux-${go_arch}/golangci-lint" \
+ && rm /tmp/golangci-lint.tar.gz
+
 # vcpkg at the manifest's builtin-baseline. The vcpkg tool binary that
 # bootstrap-vcpkg.sh downloads is pinned by that same commit.
 ENV VCPKG_ROOT=/opt/vcpkg \
@@ -85,10 +105,10 @@ RUN git init -q "${VCPKG_ROOT}" \
 RUN useradd --create-home --uid 1000 --shell /bin/bash dev \
  && echo 'dev ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/dev \
  && chmod 0440 /etc/sudoers.d/dev \
- && mkdir -p /home/dev/.cache/vcpkg /home/dev/.cache/ccache \
+ && mkdir -p /home/dev/.cache/vcpkg /home/dev/.cache/ccache /home/dev/.cache/go-build \
  && chown -R dev:dev /home/dev/.cache "${VCPKG_ROOT}" \
  && git config --system --add safe.directory "${VCPKG_ROOT}"
 
-ENV PATH=/opt/cmake/bin:${PATH} \
+ENV PATH=/usr/local/go/bin:/opt/cmake/bin:${PATH} \
     CMAKE_C_COMPILER_LAUNCHER=ccache \
     CMAKE_CXX_COMPILER_LAUNCHER=ccache

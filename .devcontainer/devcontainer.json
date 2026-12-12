@@ -10,7 +10,8 @@
   "runArgs": ["--cap-add=SYS_PTRACE", "--security-opt", "seccomp=unconfined"],
   "mounts": [
     "source=toucan-es-vcpkg-cache,target=/home/dev/.cache/vcpkg,type=volume",
-    "source=toucan-es-ccache,target=/home/dev/.cache/ccache,type=volume"
+    "source=toucan-es-ccache,target=/home/dev/.cache/ccache,type=volume",
+    "source=toucan-es-go-cache,target=/home/dev/.cache/go-build,type=volume"
   ],
   // The dev user's UID is changed to match the host user's when the container
   // is created; give it back ownership of the directories it writes to.
@@ -18,6 +19,7 @@
   "customizations": {
     "vscode": {
       "extensions": [
+        "golang.go",
         "llvm-vs-code-extensions.vscode-clangd",
         "ms-vscode.cmake-tools",
         "vadimcn.vscode-lldb"
