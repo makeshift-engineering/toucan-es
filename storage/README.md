@@ -8,6 +8,15 @@ The broker is written in Go and links `libtstore` in-process through cgo. The
 only boundary between the two is the plain C11 header
 [`include/tstore/tstore.h`](include/tstore/tstore.h); no C++ types cross it.
 
+The interface and formats are specified in [`docs/contracts/`](../docs/contracts):
+
+- [`storage-abi.md`](../docs/contracts/storage-abi.md): the C interface, memory
+  ownership and concurrency rules
+- [`record-batch.md`](../docs/contracts/record-batch.md): the record batch
+  format shared with the Go codec
+- [`on-disk.md`](../docs/contracts/on-disk.md): every file under a log dir, and
+  crash recovery
+
 ## Requirements
 
 | Tool           | Version                                                                                     |
@@ -25,6 +34,117 @@ while. Later configures reuse vcpkg's binary cache.
 The sanitizer and fuzzing presets need Clang, and `fuzz` needs a Clang build
 that includes libFuzzer. Apple Clang does not, so on macOS install LLVM from
 Homebrew instead.
+
+## Development container
+
+[`.devcontainer/`](../.devcontainer) defines a Fedora-based image with the
+whole toolchain at pinned versions: GCC, Clang with the sanitizer and libFuzzer
+runtimes, clang-format and clang-tidy from the same LLVM release, CMake, Ninja,
+vcpkg at the manifest's `builtin-baseline`, and pkg-config, ccache, gcovr, gdb,
+lldb, strace and perf. CI uses the same image, published as
+`ghcr.io/makeshift-engineering/toucan-es-devcontainer`.
+
+Open the repository in VS Code with the Dev Containers extension (or any tool
+that supports `devcontainer.json`) and run:
+
+```sh
+make bootstrap storage storage-test
+```
+
+The vcpkg binary cache and the ccache directory live in Docker volumes, so
+dependencies are only built once, even when the container is rebuilt.
+
+The container is started with `SYS_PTRACE`, which gdb, lldb, strace and
+LeakSanitizer need. `perf` also needs the host to allow it: set
+`kernel.perf_event_paranoid` to 1 or lower on the host, or run the container
+with `--privileged`.
+
+To update a tool, change its version in the
+[`Dockerfile`](../.devcontainer/Dockerfile) and rebuild. The vcpkg commit is
+always read from `vcpkg.json`, so bumping the baseline there is enough.
+
+## Make targets
+
+The `Makefile` at the repository root wraps the commands in the next sections.
+Every storage target takes a preset through `PRESET` (default `dev`):
+
+| Target         | What it does                                                                         |
+| -------------- | ------------------------------------------------------------------------------------ |
+| `bootstrap`    | Checks tool versions, fetches vcpkg dependencies, installs the pre-commit hook       |
+| `storage`      | Configures, builds and installs into `build/install/<preset>/`                       |
+| `storage-test` | Builds and runs the unit and golden tests (`ctest -L "unit\|golden"`)                |
+| `golden`       | Builds and runs the golden corpus tests only                                         |
+| `coverage`     | Runs the tests with the `coverage` preset and writes an HTML line coverage report    |
+| `fmt`          | Formats every C and C++ file under `storage/` with clang-format                      |
+| `fmt-check`    | Fails if any of those files is not formatted                                         |
+| `lint`         | Runs clang-tidy over `storage/`; with `LINT_BASE=<rev>`, only files changed since it |
+
+```sh
+make bootstrap                        # once per checkout
+make storage storage-test             # dev preset
+PRESET=asan make storage storage-test # with AddressSanitizer and UBSan
+PRESET=release make storage           # the build the broker links against
+make lint LINT_BASE=origin/main       # clang-tidy on files changed since main
+```
+
+`bootstrap` works outside the container too: it reports anything missing or
+too old, and fetches the baseline commit into your vcpkg checkout if it is not
+there yet. It warns if your clang-format's major version differs from the
+container's, because other versions may format code differently from CI.
+
+The pre-commit hook rejects commits whose staged C and C++ files under
+`storage/` are not formatted; run `make fmt` and stage the result. It does not
+replace an existing `pre-commit` hook. To bypass it for a single commit, use
+`git commit --no-verify`.
+
+## Continuous integration
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs these targets
+inside the devcontainer image on every pull request and push to `main`:
+
+| Job           | Runs                                                      | When                          |
+| ------------- | --------------------------------------------------------- | ----------------------------- |
+| `lint`        | `make fmt-check`, then `make lint` on the changed files   | storage changes               |
+| `cpp (gcc)`   | `make storage-test` with the `dev` preset on GCC          | storage changes               |
+| `cpp (clang)` | the same on Clang                                         | storage changes               |
+| `cpp (asan)`  | `make storage-test` with the `asan` preset                | storage changes               |
+| `tsan`        | `make storage-test` with the `tsan` preset                | concurrency-sensitive changes |
+| `go-tstore`   | `release` build, installed and linked through `tstore.pc` | storage changes               |
+
+"Storage changes" covers `storage/`, `spec/`, the devcontainer, the Makefile,
+`scripts/`, the clang-format and clang-tidy configs and the workflow itself. A
+job that does not apply is skipped, which counts as passing. Run the workflow
+by hand (`workflow_dispatch`) to force every job. `tsan` runs when
+`src/capi/handle_table.h`, `src/engine/`, `src/partition/` or `src/cleaner/`
+changes. `go-tstore` only checks the link until the cgo binding exists; it then
+runs the Go tests as well.
+
+vcpkg binaries and ccache are cached per job, so a typical run rebuilds only
+what changed. If a job fails, its CTest and vcpkg logs are attached to the run
+as an artifact.
+
+[`.github/workflows/nightly.yml`](../.github/workflows/nightly.yml) runs at
+02:00 UTC, and by hand, for checks too slow for every pull request. It only
+alerts; nothing in it is a required check.
+
+| Job        | Runs                                                                   |
+| ---------- | ---------------------------------------------------------------------- |
+| `tsan`     | every test with the `tsan` preset, whatever changed                    |
+| `coverage` | `make coverage`; the HTML report is attached to the run as an artifact |
+
+## Golden corpus tests
+
+`tstore_golden_tests` checks the engine against the golden corpus in
+[`spec/testdata/`](../spec/testdata), as described in "Golden corpus" in
+[`record-batch.md`](../docs/contracts/record-batch.md). CTest gets one test
+per case directory, named `golden.<recordbatch|segments>.<case>`, which runs
+the binary with that directory as its argument. The directory list is globbed
+again on every build, so a new case gets its test on the next build. To use a
+corpus elsewhere, configure with `-DTSTORE_TESTDATA_DIR=<path>`.
+
+Until the record batch codec exists, a case only has to contain an
+`expected.json`; it is then reported as skipped. With no corpus at all, a
+single `golden.corpus` test is reported as skipped.
 
 ## Building
 

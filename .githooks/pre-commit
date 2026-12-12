@@ -1,0 +1,31 @@
+#!/bin/sh
+# Rejects a commit if any staged C or C++ file under storage/ is not formatted
+# with clang-format. Installed by `make bootstrap`; fix failures with `make fmt`.
+#
+# Checks the staged content, which is what gets committed, not the working
+# tree: unstaged edits neither hide nor cause a failure.
+
+files=$(git diff --cached --name-only --diff-filter=ACMR -- \
+  'storage/*.c' 'storage/*.cc' 'storage/*.cpp' 'storage/*.h' 'storage/*.hpp')
+[ -n "$files" ] || exit 0
+
+if ! command -v clang-format >/dev/null 2>&1; then
+  echo "pre-commit: clang-format not found" >&2
+  exit 1
+fi
+
+# Paths under storage/ contain no whitespace, so word splitting is safe here.
+unformatted=""
+for file in $files; do
+  # --assume-filename picks the .clang-format that applies to the file;
+  # diagnostics still say <stdin>, so the file is named below.
+  if ! git show ":$file" | clang-format --dry-run --Werror --assume-filename="$file"; then
+    unformatted="$unformatted $file"
+  fi
+done
+
+if [ -n "$unformatted" ]; then
+  echo "pre-commit: staged changes are not formatted:$unformatted" >&2
+  echo "pre-commit: run 'make fmt' and stage the result" >&2
+  exit 1
+fi

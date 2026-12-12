@@ -1,0 +1,125 @@
+name: ci
+
+# Storage engine checks. Every job runs inside the devcontainer image.
+# Jobs are skipped, which counts as passing for required checks, when a change
+# does not touch what they test.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      storage: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.storage == 'true' }}
+      concurrency: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.concurrency == 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            storage:
+              - 'storage/**'
+              - 'spec/**'
+              - '.devcontainer/**'
+              - 'Makefile'
+              - 'scripts/**'
+              - '.clang-format'
+              - '.clang-tidy'
+              - '.github/workflows/ci.yml'
+              - '.github/actions/**'
+            concurrency:
+              - 'storage/src/capi/handle_table.h'
+              - 'storage/src/engine/**'
+              - 'storage/src/partition/**'
+              - 'storage/src/cleaner/**'
+              - '.github/workflows/ci.yml'
+
+  lint:
+    needs: changes
+    if: needs.changes.outputs.storage == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # lint compares against the base branch
+      - uses: ./.github/actions/devcontainer-run
+        with:
+          cache-key: lint
+          # On a pull request, clang-tidy checks only the files it changes;
+          # on main, the files changed by the push; run by hand, every file.
+          run: |
+            make fmt-check
+            make bootstrap
+            make lint LINT_BASE=${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+
+  cpp:
+    needs: changes
+    if: needs.changes.outputs.storage == 'true'
+    name: cpp (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gcc
+            preset: dev
+            compilers: CC=gcc CXX=g++
+          - name: clang
+            preset: dev
+            compilers: CC=clang CXX=clang++
+          - name: asan # ASan + UBSan; the preset selects Clang
+            preset: asan
+            compilers: ""
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/devcontainer-run
+        with:
+          cache-key: cpp-${{ matrix.name }}
+          run: ${{ matrix.compilers }} PRESET=${{ matrix.preset }} make bootstrap storage-test
+
+  tsan:
+    needs: changes
+    if: needs.changes.outputs.concurrency == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/devcontainer-run
+        with:
+          cache-key: tsan
+          run: PRESET=tsan make bootstrap storage-test
+
+  # Build-only until the cgo binding exists (#12): builds the release
+  # library the broker links, installs it, and links a C program through
+  # tstore.pc exactly as cgo will. Then it gains `go test -race -tags tstore`.
+  go-tstore:
+    needs: changes
+    if: needs.changes.outputs.storage == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/devcontainer-run
+        with:
+          cache-key: go-tstore
+          run: |
+            PRESET=release make bootstrap storage
+            export PKG_CONFIG_PATH="$PWD/storage/build/install/release/lib/pkgconfig"
+            cc -std=c11 -o /tmp/tstore-link-check storage/tests/unit/c_abi_test.c \
+              $(pkg-config --cflags --libs tstore)
+            /tmp/tstore-link-check

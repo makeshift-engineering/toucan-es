@@ -1,0 +1,32 @@
+{
+  "name": "Toucan ES",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": "..",
+    "cacheFrom": "ghcr.io/makeshift-engineering/toucan-es-devcontainer:latest"
+  },
+  "remoteUser": "dev",
+  // ptrace is needed by gdb, lldb, strace and LeakSanitizer (part of the asan preset).
+  "runArgs": ["--cap-add=SYS_PTRACE", "--security-opt", "seccomp=unconfined"],
+  "mounts": [
+    "source=toucan-es-vcpkg-cache,target=/home/dev/.cache/vcpkg,type=volume",
+    "source=toucan-es-ccache,target=/home/dev/.cache/ccache,type=volume"
+  ],
+  // The dev user's UID is changed to match the host user's when the container
+  // is created; give it back ownership of the directories it writes to.
+  "postCreateCommand": "sudo chown -R dev:dev /opt/vcpkg /home/dev/.cache",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "llvm-vs-code-extensions.vscode-clangd",
+        "ms-vscode.cmake-tools",
+        "vadimcn.vscode-lldb"
+      ],
+      "settings": {
+        "cmake.sourceDirectory": "${workspaceFolder}/storage",
+        "cmake.useCMakePresets": "always",
+        "clangd.arguments": ["--compile-commands-dir=${workspaceFolder}/storage/build/dev"]
+      }
+    }
+  }
+}

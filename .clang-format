@@ -7,3 +7,5 @@ ContinuationIndentWidth: 4
 SortIncludes: true
 AllowShortFunctionsOnASingleLine: Empty
 AllowShortIfStatementsOnASingleLine: Never
+
+InsertNewlineAtEOF: true
