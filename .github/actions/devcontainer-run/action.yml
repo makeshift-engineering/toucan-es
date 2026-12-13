@@ -41,6 +41,15 @@ runs:
         key: ccache-${{ inputs.cache-key }}-${{ github.sha }}
         restore-keys: ccache-${{ inputs.cache-key }}-
 
+    - name: Restore Go caches
+      uses: actions/cache@v6
+      with:
+        path: |
+          .cache/go-build
+          .cache/go-mod
+        key: go-${{ inputs.cache-key }}-${{ hashFiles('go.mod', 'go.sum') }}
+        restore-keys: go-${{ inputs.cache-key }}-
+
     - name: Run in the devcontainer
       uses: devcontainers/ci@v0.3
       with:
@@ -51,7 +60,8 @@ runs:
           set -euo pipefail
           export VCPKG_DEFAULT_BINARY_CACHE="$PWD/.cache/vcpkg"
           export CCACHE_DIR="$PWD/.cache/ccache" CCACHE_MAXSIZE=500M
-          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE" "$CCACHE_DIR"
+          export GOCACHE="$PWD/.cache/go-build" GOMODCACHE="$PWD/.cache/go-mod"
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE" "$CCACHE_DIR" "$GOCACHE" "$GOMODCACHE"
           ${{ inputs.run }}
 
     - name: Upload build logs

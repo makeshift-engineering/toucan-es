@@ -59,6 +59,25 @@ else
 fi
 have clang-tidy || warn "clang-tidy not found; needed for 'make lint'"
 
+# Go toolchain and golangci-lint (used by go-test and go-lint).
+if [ -f go.mod ]; then
+  go_min=$(sed -n 's/^go \([0-9.]*\).*/\1/p' go.mod)
+  if have go; then
+    go_ver=$(go version | sed -n 's/^go version go\([0-9.]*\).*/\1/p')
+    [ -z "$go_min" ] || version_ge "$go_ver" "$go_min" || fail "go $go_ver found, $go_min or newer is required"
+  else
+    fail "go not found (${go_min:-1.25} or newer is required)"
+  fi
+fi
+lint_pinned=$(sed -n 's/^ARG GOLANGCI_LINT_VERSION=\([0-9]*\)\..*/\1/p' .devcontainer/Dockerfile)
+if have golangci-lint; then
+  lint_major=$(golangci-lint --version | sed -n 's/.*version \([0-9]*\)\..*/\1/p')
+  [ -z "$lint_pinned" ] || [ "$lint_major" = "$lint_pinned" ] ||
+    warn "golangci-lint v$lint_major differs from the devcontainer's v$lint_pinned"
+else
+  warn "golangci-lint not found; needed for 'make go-lint'"
+fi
+
 # vcpkg: a checkout at VCPKG_ROOT that contains the manifest's baseline commit.
 baseline=$(sed -n 's/.*"builtin-baseline"[[:space:]]*:[[:space:]]*"\([0-9a-f]*\)".*/\1/p' storage/vcpkg.json)
 if [ -z "${VCPKG_ROOT:-}" ]; then
