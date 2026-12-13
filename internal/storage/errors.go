@@ -44,6 +44,42 @@ const (
 	CodeNotImplemented ErrorCode = 13
 )
 
+// String returns the symbolic name of c (for example "NOT_FOUND").
+func (c ErrorCode) String() string {
+	switch c {
+	case CodeOK:
+		return "OK"
+	case CodeOffsetOutOfRange:
+		return "OFFSET_OUT_OF_RANGE"
+	case CodeCorrupt:
+		return "CORRUPT"
+	case CodeInvalidRecord:
+		return "INVALID_RECORD"
+	case CodeTooLarge:
+		return "TOO_LARGE"
+	case CodeUnsupportedCodec:
+		return "UNSUPPORTED_CODEC"
+	case CodeNotFound:
+		return "NOT_FOUND"
+	case CodeIO:
+		return "IO"
+	case CodeNonContiguous:
+		return "NON_CONTIGUOUS"
+	case CodeBufferTooSmall:
+		return "BUFFER_TOO_SMALL"
+	case CodeClosed:
+		return "CLOSED"
+	case CodeInvalidArgument:
+		return "INVALID_ARGUMENT"
+	case CodeInternal:
+		return "INTERNAL"
+	case CodeNotImplemented:
+		return "NOT_IMPLEMENTED"
+	default:
+		return fmt.Sprintf("UNKNOWN(%d)", int32(c))
+	}
+}
+
 // Sentinel errors matched via errors.Is against *Error values.
 var (
 	ErrOffsetOutOfRange = &Error{Code: CodeOffsetOutOfRange}
@@ -77,18 +113,28 @@ func (e *Error) Error() string {
 	if e == nil {
 		return "<nil>"
 	}
-	if e.Partition.Topic != "" {
-		if e.OSError != 0 {
-			return fmt.Sprintf("%s (%s-%d): code=%d os_error=%d: %s",
-				e.Op, e.Partition.Topic, e.Partition.Partition, e.Code, e.OSError, e.Msg)
-		}
-		return fmt.Sprintf("%s (%s-%d): code=%d: %s",
-			e.Op, e.Partition.Topic, e.Partition.Partition, e.Code, e.Msg)
+	if e.Op == "" && e.Partition.Topic == "" && e.OSError == 0 && e.Msg == "" {
+		return e.Code.String()
+	}
+	var prefix string
+	switch {
+	case e.Op != "" && e.Partition.Topic != "":
+		prefix = fmt.Sprintf("%s (%s-%d): ", e.Op, e.Partition.Topic, e.Partition.Partition)
+	case e.Op != "":
+		prefix = e.Op + ": "
+	case e.Partition.Topic != "":
+		prefix = fmt.Sprintf("(%s-%d): ", e.Partition.Topic, e.Partition.Partition)
 	}
 	if e.OSError != 0 {
-		return fmt.Sprintf("%s: code=%d os_error=%d: %s", e.Op, e.Code, e.OSError, e.Msg)
+		if e.Msg != "" {
+			return fmt.Sprintf("%scode=%s os_error=%d: %s", prefix, e.Code, e.OSError, e.Msg)
+		}
+		return fmt.Sprintf("%scode=%s os_error=%d", prefix, e.Code, e.OSError)
 	}
-	return fmt.Sprintf("%s: code=%d: %s", e.Op, e.Code, e.Msg)
+	if e.Msg != "" {
+		return fmt.Sprintf("%scode=%s: %s", prefix, e.Code, e.Msg)
+	}
+	return fmt.Sprintf("%scode=%s", prefix, e.Code)
 }
 
 // Is reports whether target is an *Error with the same ErrorCode.

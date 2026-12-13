@@ -125,20 +125,24 @@ func (m *Manual) advanceToLocked(target time.Time) {
 			continue
 		}
 
-		// Non-blocking send on a capacity-1 channel: if a Reset raced with a
-		// previous unread value, replace it with the latest expiration time.
-		select {
-		case t.ch <- now:
-		default:
-			select {
-			case <-t.ch:
-			default:
-			}
-			t.ch <- now
-		}
+		// Deliver under m.mu so concurrent Reset(0) cannot race with Advance.
+		deliverChannelLocked(t.ch, now)
 	}
 	if target.After(m.now) {
 		m.now = target
+	}
+}
+
+// deliverChannelLocked drains any unread expiration from ch and writes now
+// non-blockingly. Caller must hold m.mu so concurrent callers cannot race.
+func deliverChannelLocked(ch chan time.Time, now time.Time) {
+	select {
+	case <-ch:
+	default:
+	}
+	select {
+	case ch <- now:
+	default:
 	}
 }
 
@@ -161,11 +165,12 @@ func (m *Manual) newTimer(d time.Duration, fn func()) *manualTimer {
 	}
 	if d <= 0 {
 		now := m.now
-		m.mu.Unlock()
 		if fn != nil {
+			m.mu.Unlock()
 			go fn()
 		} else {
-			ch <- now
+			deliverChannelLocked(ch, now)
+			m.mu.Unlock()
 		}
 		return t
 	}
@@ -241,18 +246,23 @@ func (t *manualTimer) Stop() bool {
 func (t *manualTimer) Reset(d time.Duration) bool {
 	t.clock.mu.Lock()
 	wasActive := t.clock.removeLocked(t)
+	if t.ch != nil {
+		// Discard any unread pre-reset expiration before rescheduling.
+		select {
+		case <-t.ch:
+		default:
+		}
+	}
 	if d <= 0 {
 		now := t.clock.now
 		fn := t.fn
 		ch := t.ch
-		t.clock.mu.Unlock()
 		if fn != nil {
+			t.clock.mu.Unlock()
 			go fn()
 		} else {
-			select {
-			case ch <- now:
-			default:
-			}
+			deliverChannelLocked(ch, now)
+			t.clock.mu.Unlock()
 		}
 		return wasActive
 	}

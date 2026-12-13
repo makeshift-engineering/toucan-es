@@ -28,8 +28,8 @@ func TestRealClock(t *testing.T) {
 	if !timer.Stop() {
 		t.Fatal("Stop on active real timer returned false")
 	}
-	if !timer.Reset(1*time.Millisecond) && false {
-		t.Fatal("unreachable")
+	if timer.Reset(1 * time.Millisecond) {
+		t.Fatal("Reset on stopped real timer returned true")
 	}
 	<-timer.C()
 
@@ -206,6 +206,27 @@ func TestManualStopAndReset(t *testing.T) {
 		}
 	default:
 		t.Fatal("reset timer did not fire")
+	}
+
+	// Reset discards any unread expiration from before Reset.
+	unread := m.NewTimer(time.Second)
+	m.Advance(time.Second)
+	if unread.Reset(10 * time.Second) {
+		t.Fatal("Reset on expired unread timer returned true")
+	}
+	select {
+	case ts := <-unread.C():
+		t.Fatalf("unread pre-reset expiration leaked: %v", ts)
+	default:
+	}
+	m.Advance(10 * time.Second)
+	select {
+	case ts := <-unread.C():
+		if !ts.Equal(t0.Add(51 * time.Second)) {
+			t.Fatalf("reset unread timer fired at %v, want %v", ts, t0.Add(51*time.Second))
+		}
+	default:
+		t.Fatal("reset unread timer did not fire")
 	}
 }
 

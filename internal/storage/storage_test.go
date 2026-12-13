@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/makeshift-engineering/toucan-es/internal/storage"
@@ -44,6 +45,10 @@ func TestErrorMatchingAndFormatting(t *testing.T) {
 		}
 	}
 
+	if storage.ErrNotFound.Error() != "NOT_FOUND" {
+		t.Fatalf("ErrNotFound.Error() = %q, want NOT_FOUND", storage.ErrNotFound.Error())
+	}
+
 	var nilErr *storage.Error
 	if nilErr.Error() != "<nil>" {
 		t.Fatalf("nil Error() = %q, want <nil>", nilErr.Error())
@@ -62,8 +67,10 @@ func TestOpenUnknownEngineReturnsInvalidArgument(t *testing.T) {
 	}
 }
 
+var mockEngineSeq atomic.Int64
+
 func TestRegisterAndOpenEngine(t *testing.T) {
-	const name = "test-mock-engine"
+	name := fmt.Sprintf("test-mock-engine-%d", mockEngineSeq.Add(1))
 	called := false
 	storage.Register(name, func(_ storage.EngineConfig) (storage.Engine, error) {
 		called = true

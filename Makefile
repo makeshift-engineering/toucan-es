@@ -97,7 +97,7 @@ fmt:
 fmt-check:
 	$(CLANG_FORMAT) --dry-run --Werror $(STORAGE_SOURCES)
 	@if [ -n "$(GO_SOURCES)" ]; then \
-		unformatted=$$(gofmt -l $(GO_SOURCES)); \
+		unformatted=$$(gofmt -l $(GO_SOURCES)) || exit $$?; \
 		if [ -n "$$unformatted" ]; then echo "$$unformatted"; exit 1; fi; \
 	fi
 
@@ -108,15 +108,20 @@ go-test:
 .PHONY: check-deps
 check-deps:
 	@if [ -d pkg ]; then \
-		for p in $$($(GO) list ./pkg/... 2>/dev/null); do \
-			if $(GO) list -f '{{join .Deps "\n"}}' "$$p" | grep -q '^github\.com/makeshift-engineering/toucan-es/internal/'; then \
+		pkgs=$$($(GO) list ./pkg/...) || exit $$?; \
+		for p in $$pkgs; do \
+			deps=$$($(GO) list -f '{{join .Deps "\n"}}' "$$p") || exit $$?; \
+			if printf '%s\n' "$$deps" | grep -q '^github\.com/makeshift-engineering/toucan-es/internal/'; then \
 				echo "check-deps: $$p imports internal/" >&2; exit 1; \
 			fi; \
 		done; \
 	fi
-	@cgo_pkgs=$$($(GO) list -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./... 2>/dev/null | grep -v '^github\.com/makeshift-engineering/toucan-es/internal/storage/tstore$$' || true); \
-	if [ -n "$$cgo_pkgs" ]; then \
-		echo "check-deps: cgo outside internal/storage/tstore: $$cgo_pkgs" >&2; exit 1; \
+	@if [ -n "$(GO_SOURCES)" ]; then \
+		cgo_list=$$($(GO) list -f '{{if .CgoFiles}}{{.ImportPath}}{{end}}' ./...) || exit $$?; \
+		cgo_pkgs=$$(printf '%s\n' "$$cgo_list" | grep -v '^$$' | grep -v '^github\.com/makeshift-engineering/toucan-es/internal/storage/tstore$$' || true); \
+		if [ -n "$$cgo_pkgs" ]; then \
+			echo "check-deps: cgo outside internal/storage/tstore: $$cgo_pkgs" >&2; exit 1; \
+		fi; \
 	fi
 
 .PHONY: go-lint

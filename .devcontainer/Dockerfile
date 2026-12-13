@@ -34,7 +34,7 @@ FROM ${FEDORA_IMAGE}
 # the one in this image.
 ARG GCC_VERSION=16.2.1
 ARG LLVM_VERSION=23.1.2-2.fc45
-ARG GO_VERSION=1.25.1
+ARG GO_VERSION=1.26.2
 ARG GOLANGCI_LINT_VERSION=2.12.2
 
 RUN dnf install -y --setopt=install_weak_deps=False \
@@ -71,8 +71,8 @@ RUN case "$(uname -m)" in \
 
 # Go toolchain and golangci-lint (pinned by version and checksum).
 RUN case "$(uname -m)" in \
-        x86_64)  go_arch=amd64; go_sha=7716a0d940a0f6ae8e1f3b3f4f36299dc53e31b16840dbd171254312c41ca12e; lint_sha=8df580d2670fed8fa984aac0507099af8df275e665215f5c7a2ae3943893a553 ;; \
-        aarch64) go_arch=arm64; go_sha=65a3e34fb2126f55b34e1edfc709121660e1be2dee6bdf405fc399a63a95a87d; lint_sha=44cd40a8c76c86755375adfeea52cfd3533cb43d7bd647771e0ae065e166df3a ;; \
+        x86_64)  go_arch=amd64; go_sha=990e6b4bbba816dc3ee129eaeaf4b42f17c2800b88a2166c265ac1a200262282; lint_sha=8df580d2670fed8fa984aac0507099af8df275e665215f5c7a2ae3943893a553 ;; \
+        aarch64) go_arch=arm64; go_sha=c958a1fe1b361391db163a485e21f5f228142d7bd647771e0ae065e166df3a; lint_sha=44cd40a8c76c86755375adfeea52cfd3533cb43d7bd647771e0ae065e166df3a ;; \
         *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
     esac \
  && curl -fsSL -o /tmp/go.tar.gz \

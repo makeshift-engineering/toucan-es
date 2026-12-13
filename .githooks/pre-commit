@@ -31,20 +31,30 @@ if [ -n "$files" ]; then
   fi
 fi
 
-go_files=$(git diff --cached --name-only --diff-filter=ACMR -- '*.go')
-if [ -n "$go_files" ]; then
+if git diff --cached --name-only -z --diff-filter=ACMR -- '*.go' | grep -qz .; then
   if ! command -v gofmt >/dev/null 2>&1; then
     echo "pre-commit: gofmt not found" >&2
     exit 1
   fi
 
   unformatted_go=""
-  for file in $go_files; do
-    if [ -n "$(git show ":$file" | gofmt -l)" ]; then
+  failed_go=""
+  while IFS= read -r -d '' file; do
+    if ! content=$(git show ":$file"); then
+      failed_go="$failed_go $file"
+      continue
+    fi
+    if ! out=$(printf '%s' "$content" | gofmt -l); then
+      failed_go="$failed_go $file"
+    elif [ -n "$out" ]; then
       unformatted_go="$unformatted_go $file"
     fi
-  done
+  done < <(git diff --cached --name-only -z --diff-filter=ACMR -- '*.go')
 
+  if [ -n "$failed_go" ]; then
+    echo "pre-commit: failed to check staged Go files:$failed_go" >&2
+    exit 1
+  fi
   if [ -n "$unformatted_go" ]; then
     echo "pre-commit: staged Go files are not formatted:$unformatted_go" >&2
     echo "pre-commit: run 'make fmt' and stage the result" >&2

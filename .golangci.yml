@@ -36,6 +36,7 @@ linters:
               desc: "cgo is only allowed in internal/storage/tstore"
 
     forbidigo:
+      analyze-types: true
       forbid:
         - pattern: '^time\.(Now|Sleep|After|NewTimer|Tick)$'
           msg: "use pkg/clock instead of direct time calls"

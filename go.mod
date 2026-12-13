@@ -1,3 +1,3 @@
 module github.com/makeshift-engineering/toucan-es
 
-go 1.25.1
+go 1.26.2
